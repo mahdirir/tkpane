@@ -1,0 +1,188 @@
+module main
+
+import termkit
+
+// feed consumes a chunk of terminal output, including partial escape
+// sequences and partial UTF-8 characters split across chunks.
+pub fn (mut s Screen) feed(data string) {
+	for ch in data.bytes() {
+		s.feed_byte(ch)
+	}
+}
+
+fn (mut s Screen) feed_byte(ch u8) {
+	if s.state == 1 {
+		if ch == `[` {
+			s.state = 2
+			s.params = ''
+		} else {
+			s.state = 0
+		}
+		return
+	}
+	if s.state == 2 {
+		if ch >= 0x40 && ch <= 0x7e {
+			s.dispatch_csi(ch)
+			s.state = 0
+		} else {
+			s.params += ch.ascii_str()
+		}
+		return
+	}
+	if ch == 0x1b {
+		s.utf8_need = 0
+		s.utf8_buf = []u8{}
+		s.state = 1
+		return
+	}
+	if ch == 0x0d {
+		s.carriage_return()
+		return
+	}
+	if ch == 0x0a {
+		s.line_feed()
+		return
+	}
+	if ch == 0x08 {
+		s.backspace()
+		return
+	}
+	if ch == 0x09 {
+		s.tab()
+		return
+	}
+	if ch < 0x20 || ch == 0x7f {
+		return
+	}
+	if s.utf8_need > 0 {
+		s.utf8_buf << ch
+		if s.utf8_buf.len >= s.utf8_need {
+			s.put(s.utf8_buf.bytestr())
+			s.utf8_buf = []u8{}
+			s.utf8_need = 0
+		}
+		return
+	}
+	if ch < 0x80 {
+		s.put(ch.ascii_str())
+		return
+	}
+	if ch >= 0xc2 && ch <= 0xdf {
+		s.utf8_need = 2
+	} else if ch >= 0xe0 && ch <= 0xef {
+		s.utf8_need = 3
+	} else if ch >= 0xf0 && ch <= 0xf4 {
+		s.utf8_need = 4
+	} else {
+		return
+	}
+	s.utf8_buf = [ch]
+}
+
+fn csi_ints(raw string) []int {
+	mut out := []int{}
+	for part in raw.split(';') {
+		out << if part == '' { 0 } else { part.int() }
+	}
+	return out
+}
+
+fn step(n int) int {
+	return if n < 1 { 1 } else { n }
+}
+
+fn (mut s Screen) dispatch_csi(final u8) {
+	raw := if s.params.starts_with('?') { s.params[1..] } else { s.params }
+	nums := csi_ints(raw)
+	first := if nums.len > 0 { nums[0] } else { 0 }
+	match final {
+		`A` {
+			s.move_cursor(0, -step(first))
+		}
+		`B` {
+			s.move_cursor(0, step(first))
+		}
+		`C` {
+			s.move_cursor(step(first), 0)
+		}
+		`D` {
+			s.move_cursor(-step(first), 0)
+		}
+		`H`, `f` {
+			row := if nums.len > 0 { nums[0] } else { 1 }
+			col := if nums.len > 1 { nums[1] } else { 1 }
+			s.set_cursor(row, col)
+		}
+		`J` {
+			s.erase_display(first)
+		}
+		`K` {
+			s.erase_line(first)
+		}
+		`m` {
+			s.set_sgr(raw, nums)
+		}
+		else {}
+	}
+}
+
+fn (mut s Screen) set_sgr(raw string, nums []int) {
+	_ = raw
+	mut i := 0
+	for i < nums.len {
+		n := nums[i]
+		match n {
+			0 {
+				s.fg = ''
+				s.bg = ''
+				s.attrs = 0
+			}
+			1 {
+				s.attrs |= termkit.attr_bold
+			}
+			3 {
+				s.attrs |= termkit.attr_italic
+			}
+			4 {
+				s.attrs |= termkit.attr_underline
+			}
+			7 {
+				s.attrs |= termkit.attr_reverse
+			}
+			22, 23, 24, 27 {
+				s.attrs = 0
+			}
+			30...37 {
+				s.fg = '${n}'
+			}
+			39 {
+				s.fg = ''
+			}
+			40...47 {
+				s.bg = '${n}'
+			}
+			49 {
+				s.bg = ''
+			}
+			90...97 {
+				s.fg = '${n - 60}'
+			}
+			100...107 {
+				s.bg = '${n - 60}'
+			}
+			38, 48 {
+				if i + 4 < nums.len && nums[i + 1] == 2 {
+					param := '${nums[i + 1]};${nums[i + 2]};${nums[i + 3]};${nums[i + 4]}'
+					if n == 38 {
+						s.fg = param
+					} else {
+						s.bg = param
+					}
+					i += 4
+				}
+			}
+			else {}
+		}
+		i++
+	}
+}
