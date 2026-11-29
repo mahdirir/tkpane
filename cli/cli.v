@@ -1,6 +1,10 @@
-module main
+module cli
 
 import os
+import tkpane.config
+import tkpane.persist
+import tkpane.screen
+import tkpane.session
 
 // This is a small tmux-shaped CLI over the detached session file. It covers
 // the session/pane commands that can work without a live daemon; commands
@@ -10,33 +14,8 @@ import os
 fn usage() {
 	println('usage: tkpane [new-session | attach-session | list-sessions |')
 	println('              capture-pane [-p] [pane] | split-window [-h|-v] [pane] |')
-	println('              kill-pane [pane] | send-keys <text>]')
-}
-
-fn queue_path() string {
-	return os.join_path(os.home_dir(), '.tkpane', 'input.queue')
-}
-
-fn queue_input(text string) {
-	path := queue_path()
-	dir := os.dir(path)
-	if !os.is_dir(dir) {
-		os.mkdir_all(dir) or { return }
-	}
-	existing := os.read_file(path) or { '' }
-	os.write_file(path, existing + text) or {}
-}
-
-// pending_input returns keys queued by `send-keys` for the next attach.
-pub fn pending_input() string {
-	return os.read_file(queue_path()) or { '' }
-}
-
-pub fn clear_pending_input() {
-	path := queue_path()
-	if os.exists(path) {
-		os.rm(path) or {}
-	}
+	println('              kill-pane [pane] | send-keys <text> |')
+	println('              config [init|path|show]]')
 }
 
 fn strip_ansi(text string) string {
@@ -96,7 +75,7 @@ fn pane_index(args []string) int {
 
 // handle_cli returns true when the command line was handled without starting
 // the interactive UI.
-pub fn handle_cli() bool {
+pub fn handle() bool {
 	args := os.args[1..]
 	if args.len == 0 {
 		return false
@@ -107,10 +86,10 @@ pub fn handle_cli() bool {
 			usage()
 		}
 		'new-session' {
-			remove_session()
-			clear_pending_input()
-			mut fresh := new_session(80, 24)
-			save_session(fresh) or {
+			persist.remove()
+			persist.clear_pending_input()
+			mut fresh := session.new_session(80, 24)
+			persist.save(fresh) or {
 				println(err.msg())
 				return true
 			}
@@ -121,14 +100,14 @@ pub fn handle_cli() bool {
 			return false
 		}
 		'list-sessions', 'ls' {
-			if saved := load_session() {
+			if saved := persist.load() {
 				println('tkpane: ${saved.panes.len} panes (detached)')
 			} else {
 				println('no sessions')
 			}
 		}
 		'capture-pane', 'capture' {
-			saved := load_session() or {
+			saved := persist.load() or {
 				println('no sessions')
 				return true
 			}
@@ -136,8 +115,8 @@ pub fn handle_cli() bool {
 			if index < 0 || index >= saved.panes.len {
 				index = saved.active
 			}
-			screen := restore_screen(saved.panes[index].screen)
-			text := screen.render()
+			scr := screen.restore_screen(saved.panes[index].screen)
+			text := scr.render()
 			if '-p' in args {
 				print(strip_ansi(text))
 			} else {
@@ -145,43 +124,66 @@ pub fn handle_cli() bool {
 			}
 		}
 		'split-window' {
-			saved_session := load_session() or {
+			saved_session := persist.load() or {
 				println('no sessions')
 				return true
 			}
-			mut session := restore_session(saved_session)
-			mut direction := split_vertical
+			mut sess := session.restore(saved_session)
+			mut direction := session.split_vertical
 			if '-h' in args[1..] {
-				direction = split_horizontal
+				direction = session.split_horizontal
 			}
 			index := pane_index(args[1..])
-			if index >= 0 && index < session.panes.len {
-				session.active = index
+			if index >= 0 && index < sess.panes.len {
+				sess.active = index
 			}
-			session.split(direction)
-			save_session(session) or {
+			sess.split(direction)
+			persist.save(sess) or {
 				println(err.msg())
 				return true
 			}
-			println('split: ${session.panes.len} panes')
+			println('split: ${sess.panes.len} panes')
 		}
 		'kill-pane' {
-			mut session := restore_session(load_session() or {
+			mut sess := session.restore(persist.load() or {
 				println('no sessions')
 				return true
 			})
 			index := pane_index(args[1..])
-			if index >= 0 && index < session.panes.len {
-				session.active = index
+			if index >= 0 && index < sess.panes.len {
+				sess.active = index
 			}
-			if session.close() {
-				save_session(session) or {
+			if sess.close() {
+				persist.save(sess) or {
 					println(err.msg())
 					return true
 				}
 				println('killed pane')
 			} else {
 				println('last pane')
+			}
+		}
+		'config' {
+			sub := if args.len > 1 { args[1] } else { 'show' }
+			match sub {
+				'init' {
+					created := config.init_file() or {
+						println(err.msg())
+						return true
+					}
+					println(if created { 'wrote ${config.path()}' } else { 'config already exists' })
+				}
+				'path' {
+					println(config.path())
+				}
+				else {
+					cfg := config.load()
+					println('config: ${config.path()}')
+					println('shell: ${cfg.behavior.shell}')
+					println('poll_ms: ${cfg.behavior.poll_ms}')
+					println('scrollback_lines: ${cfg.behavior.scrollback_lines}')
+					println('bindings: ${cfg.bindings.len}')
+				}
 			}
 		}
 		'send-keys' {
@@ -196,7 +198,7 @@ pub fn handle_cli() bool {
 				}
 				text += arg
 			}
-			queue_input(text + '\r')
+			persist.queue_input(text + '\r')
 			println('queued')
 		}
 		else {

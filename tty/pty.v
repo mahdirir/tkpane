@@ -1,4 +1,4 @@
-module main
+module tty
 
 // Pty is a platform-specific pseudo-terminal. Only one of the two backend
 // files (pty_nix.c.v or pty_windows.c.v) is compiled for a given target.

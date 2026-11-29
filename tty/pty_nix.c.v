@@ -1,4 +1,4 @@
-module main
+module tty
 
 #include <pty.h>
 #include <fcntl.h>

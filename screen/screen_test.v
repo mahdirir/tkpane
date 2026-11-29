@@ -1,4 +1,4 @@
-module main
+module screen
 
 fn test_screen_put_and_render() {
 	mut s := new_screen(5, 2)

@@ -1,4 +1,4 @@
-module main
+module session
 
 import termkit
 import termkit.layout
@@ -96,7 +96,7 @@ fn test_session_snapshot_roundtrip() {
 	s.split(split_vertical)
 	s.panes[1].title = 'shell'
 	s.set_fraction(0, 0.3)
-	mut restored := restore_session(s.snapshot())
+	mut restored := restore(snapshot(s))
 	assert restored.panes.len == 2
 	assert restored.panes[1].title == 'shell'
 	assert restored.fraction(0) == 0.3

@@ -1,4 +1,4 @@
-module main
+module tty
 
 import os
 

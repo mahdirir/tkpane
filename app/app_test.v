@@ -1,0 +1,147 @@
+module app
+
+import termkit
+import tkpane.config
+
+fn test_new_app_has_one_pane() {
+	model := new_app(40, 10)
+	assert model.session.panes.len == 1
+	assert model.view().contains('pane 1')
+	assert model.view().contains('ready')
+}
+
+fn test_app_split_and_close_via_keys() {
+	mut model := new_app(40, 10)
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	assert model.session.panes.len == 2
+	model.update(termkit.KeyMsg{ key: 'n', modifiers: .ctrl })
+	// Splitting selects the new pane, so next focus wraps back to the first.
+	assert model.session.active == 0
+	model.update(termkit.KeyMsg{ key: 'c', modifiers: .ctrl })
+	assert model.session.panes.len == 1
+}
+
+fn test_app_rename() {
+	mut model := new_app(40, 10)
+	model.update(termkit.KeyMsg{ key: 'r', modifiers: .ctrl })
+	assert model.renaming
+	model.update(termkit.KeyMsg{ key: 's', utf8: 's' })
+	model.update(termkit.KeyMsg{ key: 'h', utf8: 'h' })
+	model.update(termkit.KeyMsg{ key: termkit.key_enter })
+	assert !model.renaming
+	assert model.session.panes[0].title == 'sh'
+	assert model.view().contains('sh')
+}
+
+fn test_app_view_shows_screen_content() {
+	mut model := new_app(40, 10)
+	model.session.panes[0].screen.feed('hello world')
+	assert model.view().contains('hello world')
+}
+
+fn test_app_view_shows_second_pane_content() {
+	mut model := new_app(40, 10)
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	model.session.panes[1].screen.feed('hello pane two')
+	assert model.view().contains('hello pane two')
+}
+
+fn test_app_window_size_updates_layout() {
+	mut model := new_app(40, 10)
+	model.update(termkit.WindowSizeMsg{ width: 30, height: 8 })
+	assert model.width == 30
+	assert model.height == 8
+	assert model.session.panes[0].cols == 30
+	assert model.session.panes[0].rows == 7
+}
+
+fn test_poll_does_not_crash_without_pty() {
+	mut model := new_app(40, 10)
+	model.update(PollMsg{ at: 0 })
+	assert model.session.panes.len == 1
+}
+
+fn test_key_bytes_handles_line_burst() {
+	msg := termkit.KeyMsg{ key: 'e', utf8: 'echo hi\n' }
+	assert key_bytes(msg) == 'echo hi\n'
+}
+
+fn test_key_bytes_special_keys() {
+	assert key_bytes(termkit.KeyMsg{ key: 'x', utf8: 'x' }) == 'x'
+	assert key_bytes(termkit.KeyMsg{ key: termkit.key_enter, utf8: '\r' }) == '\n'
+	assert key_bytes(termkit.KeyMsg{ key: termkit.key_up, utf8: '\x1b[A' }) == '\x1b[A'
+	assert key_bytes(termkit.KeyMsg{ key: 'q', modifiers: .ctrl, utf8: '\x11' }) == '\x11'
+}
+
+fn test_app_accepts_paste_msg() {
+	mut model := new_app(40, 10)
+	model.update(termkit.PasteMsg{ text: 'hello' })
+	assert model.session.panes.len == 1
+}
+
+fn test_styled_chars_keeps_colors_per_cell() {
+	cells := styled_chars('\x1b[31mab\x1b[0m')
+	assert cells.len == 2
+	assert cells[0] == '\x1b[31ma'
+	assert cells[1] == 'b'
+}
+
+fn test_app_scrollback_keys() {
+	mut model := new_app(40, 10)
+	for _ in 0 .. 12 {
+		model.session.panes[0].screen.feed('line\r\n')
+	}
+	assert model.session.panes[0].screen.history_len() > 0
+	model.update(termkit.KeyMsg{ key: termkit.key_page_up })
+	assert model.session.panes[0].screen.scrolled() > 0
+	model.update(termkit.KeyMsg{ key: termkit.key_home })
+	assert model.session.panes[0].screen.scrolled() == 0
+}
+
+fn test_app_mouse_resizes_split() {
+	mut model := new_app(80, 24)
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	assert model.session.splits.len == 1
+	model.update(termkit.MouseMsg{ x: 39, y: 2, button: .left, action: .down })
+	assert model.drag_split == 0
+	model.update(termkit.MouseMsg{ x: 20, y: 2, button: .left, action: .drag })
+	assert model.session.fraction(0) < 0.5
+	model.update(termkit.MouseMsg{ action: .up })
+	assert model.drag_split == -1
+}
+
+fn test_config_binding_splits_pane() {
+	mut cfg := config.Config{}
+	cfg.bindings = {
+		'ctrl+t': 'split_v'
+	}
+	mut model := new_app_with_config(40, 10, cfg)
+	model.update(termkit.KeyMsg{ key: 't', modifiers: .ctrl })
+	assert model.session.panes.len == 2
+}
+
+fn test_register_custom_action() {
+	mut model := new_app(40, 10)
+	model.register_action('custom', fn (mut target App) ?termkit.Cmd {
+		target.status = 'custom action'
+		return none
+	})
+	model.bind_key('ctrl+g', 'custom')
+	model.update(termkit.KeyMsg{ key: 'g', modifiers: .ctrl })
+	assert model.status == 'custom action'
+}
+
+fn test_status_format_uses_config() {
+	mut cfg := config.Config{}
+	cfg.behavior.status_format = '[{pane}/{panes}] {status}'
+	assert format_status(cfg, 'ready', 1, 2) == '[1/2] ready'
+}
+
+fn test_shell_from_config() {
+	mut cfg := config.Config{}
+	cfg.behavior.shell = '/bin/sh'
+	mut model := new_app_with_config(40, 10, cfg)
+	assert model.session.panes[0].command == '/bin/sh'
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	assert model.session.panes[1].command == '/bin/sh'
+}

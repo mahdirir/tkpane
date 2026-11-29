@@ -1,0 +1,673 @@
+module app
+
+import termkit
+import termkit.layout
+import time
+import tkpane.config
+import tkpane.persist
+import tkpane.session
+
+// PollMsg drives non-blocking PTY reads from the frame loop.
+pub struct PollMsg {
+pub:
+	at i64
+}
+
+fn poll_msg(at i64) termkit.Msg {
+	return PollMsg{ at: at }
+}
+
+// ActionFn is an extension point: install one with register_action and bind a
+// key to its name, either from config.toml or at runtime.
+pub type ActionFn = fn (mut App) ?termkit.Cmd
+
+// App is the MVU model for the multiplexer.
+pub struct App {
+pub mut:
+	session    session.Session
+	cfg        config.Config
+	bindings   map[string]string
+	actions    map[string]ActionFn
+	width      int = 80
+	height     int = 24
+	status     string
+	renaming   bool
+	rename_buf string
+	drag_split int = -1
+	poll_ms    int = 60
+}
+
+// new_app creates an model with one pane using the active config file.
+pub fn new_app(width int, height int) App {
+	return new_app_with_config(width, height, config.load())
+}
+
+// new_app_with_config creates an model from an explicit configuration.
+pub fn new_app_with_config(width int, height int, cfg config.Config) App {
+	settings := cfg.validated()
+	mut model := App{
+		session: session.new_session(if width > 0 { width } else { 80 }, if height > 2 {
+			height - 1
+		} else {
+			1
+		})
+		cfg:     settings
+		poll_ms: settings.behavior.poll_ms
+		width:   if width > 0 { width } else { 80 }
+		height:  if height > 0 { height } else { 24 }
+	}
+	model.bindings = builtin_bindings(settings)
+	model.actions = builtin_actions()
+	model.session.default_fraction = settings.behavior.split_fraction
+	model.apply_pane_defaults()
+	model.relayout()
+	model.status = 'ready'
+	return model
+}
+
+// new_app_from_saved attaches a previously detached session.
+pub fn new_app_from_saved(width int, height int, cfg config.Config, saved session.SavedSession) App {
+	mut model := new_app_with_config(width, height, cfg)
+	model.session = session.restore(saved)
+	model.apply_pane_defaults()
+	model.relayout()
+	model.status = 'attached'
+	return model
+}
+
+fn builtin_bindings(cfg config.Config) map[string]string {
+	mut m := map[string]string{}
+	if cfg.keys.split_vertical != '' {
+		m[cfg.keys.split_vertical] = 'split_v'
+	}
+	if cfg.keys.split_horizontal != '' {
+		m[cfg.keys.split_horizontal] = 'split_h'
+	}
+	if cfg.keys.focus_next != '' {
+		m[cfg.keys.focus_next] = 'focus_next'
+	}
+	if cfg.keys.focus_prev != '' {
+		m[cfg.keys.focus_prev] = 'focus_prev'
+	}
+	if cfg.keys.close_pane != '' {
+		m[cfg.keys.close_pane] = 'close'
+	}
+	if cfg.keys.rename != '' {
+		m[cfg.keys.rename] = 'rename'
+	}
+	if cfg.keys.detach != '' {
+		m[cfg.keys.detach] = 'detach'
+	}
+	if cfg.keys.quit != '' {
+		m[cfg.keys.quit] = 'quit'
+	}
+	if cfg.keys.scroll_up != '' {
+		m[cfg.keys.scroll_up] = 'scroll_up'
+	}
+	if cfg.keys.scroll_down != '' {
+		m[cfg.keys.scroll_down] = 'scroll_down'
+	}
+	if cfg.keys.scroll_home != '' {
+		m[cfg.keys.scroll_home] = 'scroll_home'
+	}
+	for key, action in cfg.bindings {
+		m[key] = action
+	}
+	return m
+}
+
+fn builtin_actions() map[string]ActionFn {
+	mut m := map[string]ActionFn{}
+	m['split_v'] = split_v_action
+	m['split_h'] = split_h_action
+	m['focus_next'] = focus_next_action
+	m['focus_prev'] = focus_prev_action
+	m['close'] = close_action
+	m['rename'] = rename_action
+	m['detach'] = detach_action
+	m['quit'] = quit_action
+	m['scroll_up'] = scroll_up_action
+	m['scroll_down'] = scroll_down_action
+	m['scroll_home'] = scroll_home_action
+	return m
+}
+
+fn split_v_action(mut model App) ?termkit.Cmd {
+	model.split_current(session.split_vertical)
+	return none
+}
+
+fn split_h_action(mut model App) ?termkit.Cmd {
+	model.split_current(session.split_horizontal)
+	return none
+}
+
+fn focus_next_action(mut model App) ?termkit.Cmd {
+	model.session.focus_next()
+	model.status = 'focused ${model.session.active + 1}/${model.session.panes.len}'
+	return none
+}
+
+fn focus_prev_action(mut model App) ?termkit.Cmd {
+	model.session.focus_prev()
+	model.status = 'focused ${model.session.active + 1}/${model.session.panes.len}'
+	return none
+}
+
+fn close_action(mut model App) ?termkit.Cmd {
+	model.close_active()
+	return none
+}
+
+fn rename_action(mut model App) ?termkit.Cmd {
+	model.rename_active()
+	return none
+}
+
+fn detach_action(mut model App) ?termkit.Cmd {
+	model.detach()
+	return termkit.quit()
+}
+
+fn quit_action(model &App) ?termkit.Cmd {
+	_ = model
+	persist.remove()
+	return termkit.quit()
+}
+
+fn scroll_up_action(mut model App) ?termkit.Cmd {
+	if model.session.panes.len > 0 {
+		model.session.panes[model.session.active].screen.scroll_up(5)
+		model.status = 'scrollback ${model.session.panes[model.session.active].screen.scrolled()}'
+	}
+	return none
+}
+
+fn scroll_down_action(mut model App) ?termkit.Cmd {
+	if model.session.panes.len > 0 {
+		model.session.panes[model.session.active].screen.scroll_down(5)
+		model.status = 'scrollback ${model.session.panes[model.session.active].screen.scrolled()}'
+	}
+	return none
+}
+
+fn scroll_home_action(mut model App) ?termkit.Cmd {
+	if model.session.panes.len > 0 {
+		model.session.panes[model.session.active].screen.reset_scroll()
+		model.status = 'live'
+	}
+	return none
+}
+
+// register_action installs a handler under name; bind_key maps a key to it.
+pub fn (mut model App) register_action(name string, handler ActionFn) {
+	model.actions[name] = handler
+}
+
+pub fn (mut model App) bind_key(key string, action string) {
+	model.bindings[key] = action
+}
+
+pub fn key_name(msg termkit.KeyMsg) string {
+	if msg.is_ctrl() && msg.key.len == 1 {
+		return 'ctrl+${msg.key}'
+	}
+	if msg.is_alt() && msg.key.len == 1 {
+		return 'alt+${msg.key}'
+	}
+	return msg.key
+}
+
+pub fn format_status(cfg config.Config, status string, pane int, panes int) string {
+	mut out := cfg.behavior.status_format
+	if out == '' {
+		out = '{status}'
+	}
+	out = out.replace('{status}', status)
+	out = out.replace('{pane}', '${pane}')
+	out = out.replace('{panes}', '${panes}')
+	return out
+}
+
+fn (mut model App) split_current(direction int) {
+	model.session.split(direction)
+	model.apply_pane_defaults()
+	model.relayout()
+	model.start_pane(model.session.active)
+	model.status = 'split'
+}
+
+fn (mut model App) apply_pane_defaults() {
+	for i in 0 .. model.session.panes.len {
+		model.session.panes[i].screen.max_history = model.cfg.behavior.scrollback_lines
+		if model.session.panes[i].command == '' {
+			model.session.panes[i].command = model.cfg.behavior.shell
+		}
+	}
+}
+
+fn (mut model App) start_pane(index int) {
+	if index < 0 || index >= model.session.panes.len {
+		return
+	}
+	mut pane := &model.session.panes[index]
+	pane.pty.start(pane.command, pane.cols, pane.rows) or {
+		model.status = err.msg()
+		return
+	}
+}
+
+fn (mut model App) close_active() {
+	if model.session.panes.len <= 1 {
+		model.status = 'last pane'
+		return
+	}
+	model.session.panes[model.session.active].pty.close()
+	model.session.close()
+	model.relayout()
+}
+
+fn (mut model App) rename_active() {
+	if !model.renaming {
+		model.renaming = true
+		model.rename_buf = ''
+		model.status = 'rename pane: '
+		return
+	}
+	model.renaming = false
+	if model.rename_buf != '' {
+		model.session.panes[model.session.active].title = model.rename_buf
+	}
+	model.status = 'renamed'
+	model.rename_buf = ''
+}
+
+// printable_bytes recovers printable input from a multi-byte key event and
+// turns embedded line breaks into Enter. termkit can deliver a whole typed
+// line as one KeyMsg whose utf8 mixes text with a trailing newline; in that
+// case KeyMsg.text() deliberately returns '', so the bytes must be taken from
+// utf8 directly. Escape-bearing events (named keys) are left to the caller.
+fn printable_bytes(raw string) string {
+	if raw == '' || raw.contains('\x1b') {
+		return ''
+	}
+	mut out := ''
+	for b in raw.bytes() {
+		if b == 10 || b == 13 {
+			out += '\n'
+		} else if b >= 0x20 && b != 0x7f {
+			out += b.ascii_str()
+		}
+	}
+	return out
+}
+
+fn key_bytes(msg termkit.KeyMsg) string {
+	match msg.key {
+		termkit.key_enter {
+			return '\n'
+		}
+		termkit.key_tab {
+			return '\t'
+		}
+		termkit.key_backspace {
+			return '\x7f'
+		}
+		termkit.key_up {
+			return '\x1b[A'
+		}
+		termkit.key_down {
+			return '\x1b[B'
+		}
+		termkit.key_right {
+			return '\x1b[C'
+		}
+		termkit.key_left {
+			return '\x1b[D'
+		}
+		else {}
+	}
+	if msg.is_ctrl() && msg.key.len == 1 && msg.key[0] >= `a` && msg.key[0] <= `z` {
+		return u8(msg.key[0] - `a` + 1).ascii_str()
+	}
+	if msg.is_alt() && msg.key.len == 1 {
+		return '\x1b' + msg.key
+	}
+	text := printable_bytes(msg.utf8)
+	if text != '' {
+		return text
+	}
+	return msg.text()
+}
+
+fn (mut model App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
+	if model.renaming {
+		if msg.key == termkit.key_enter {
+			model.rename_active()
+			return none
+		}
+		if msg.key == termkit.key_esc {
+			model.renaming = false
+			model.rename_buf = ''
+			model.status = 'rename cancelled'
+			return none
+		}
+		if msg.key == termkit.key_backspace && model.rename_buf.len > 0 {
+			model.rename_buf = model.rename_buf[..model.rename_buf.len - 1]
+		} else {
+			text := msg.text()
+			if text != '' {
+				model.rename_buf += text
+			}
+		}
+		model.status = 'rename pane: ${model.rename_buf}'
+		return none
+	}
+	name := key_name(msg)
+	if action := model.bindings[name] {
+		if handler := model.actions[action] {
+			return handler(mut model)
+		}
+	}
+	bytes := key_bytes(msg)
+	if bytes != '' && model.session.panes.len > 0 {
+		model.session.panes[model.session.active].screen.reset_scroll()
+		model.session.panes[model.session.active].pty.write(bytes)
+	}
+	return none
+}
+
+// detach saves the session for a later attach and stops every child.
+fn (mut model App) detach() {
+	persist.save(model.session) or {
+		model.status = err.msg()
+		return
+	}
+	for i in 0 .. model.session.panes.len {
+		model.session.panes[i].pty.close()
+	}
+	model.status = 'detached'
+}
+
+fn (model App) area() layout.Rect {
+	return layout.Rect{ x: 0, y: 0, width: model.width, height: model.height - 1 }
+}
+
+// border_at finds the split whose divider is under the pointer.
+fn (model App) border_at(x int, y int) int {
+	area := model.area()
+	for i, dir in model.session.splits {
+		r := model.session.split_rect(i, area) or { continue }
+		f := model.session.fraction(i)
+		if dir == session.split_vertical {
+			mut w := int(f * f32(r.width))
+			if w < 1 {
+				w = 1
+			}
+			b := r.x + w - 1
+			if y >= r.y && y < r.bottom() && x >= b - 1 && x <= b {
+				return i
+			}
+		} else {
+			mut h := int(f * f32(r.height))
+			if h < 1 {
+				h = 1
+			}
+			b := r.y + h - 1
+			if x >= r.x && x < r.right() && y >= b - 1 && y <= b {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
+	match msg.action {
+		.down {
+			if msg.button == .left {
+				model.drag_split = model.border_at(msg.x, msg.y)
+				if model.drag_split >= 0 {
+					model.status = 'resizing split ${model.drag_split + 1}'
+				}
+			}
+		}
+		.drag {
+			if model.drag_split < 0 || msg.button != .left {
+				return
+			}
+			area := model.area()
+			r := model.session.split_rect(model.drag_split, area) or { return }
+			dir := model.session.splits[model.drag_split]
+			mut f := f32(0.5)
+			if dir == session.split_vertical && r.width > 0 {
+				f = f32(msg.x - r.x + 1) / f32(r.width)
+			} else if dir == session.split_horizontal && r.height > 0 {
+				f = f32(msg.y - r.y + 1) / f32(r.height)
+			}
+			model.session.set_fraction(model.drag_split, f)
+			model.session.layout(area)
+			for i in 0 .. model.session.panes.len {
+				model.session.panes[i].pty.resize(model.session.panes[i].cols, model.session.panes[i].rows)
+			}
+		}
+		.up {
+			if model.drag_split >= 0 {
+				model.status = 'resized'
+			}
+			model.drag_split = -1
+		}
+		else {}
+	}
+}
+
+fn (mut model App) poll() {
+	for i in 0 .. model.session.panes.len {
+		mut pane := &model.session.panes[i]
+		data := pane.pty.read_available()
+		if data != '' {
+			pane.screen.feed(data)
+			if pane.screen.title != '' && pane.title != pane.screen.title {
+				pane.title = pane.screen.title
+			}
+		}
+		if !pane.pty.alive() && model.status != 'pane ${i + 1} exited' {
+			model.status = 'pane ${i + 1} exited'
+		}
+	}
+}
+
+fn (mut model App) relayout() {
+	model.session.layout(model.area())
+	for i in 0 .. model.session.panes.len {
+		model.session.panes[i].pty.resize(model.session.panes[i].cols, model.session.panes[i].rows)
+	}
+}
+
+// init starts every restored pane and a polling timer.
+pub fn (mut model App) init() termkit.Cmd {
+	model.relayout()
+	for i in 0 .. model.session.panes.len {
+		model.start_pane(i)
+	}
+	queued := persist.pending_input()
+	if queued != '' && model.session.panes.len > 0 {
+		model.session.panes[model.session.active].pty.write(queued)
+		persist.clear_pending_input()
+	}
+	return termkit.every(1, time.Duration(model.poll_ms) * time.millisecond, poll_msg)
+}
+
+// update handles one message.
+pub fn (mut model App) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
+	match msg {
+		PollMsg {
+			model.poll()
+		}
+		termkit.WindowSizeMsg {
+			model.width = msg.width
+			model.height = msg.height
+			model.relayout()
+		}
+		termkit.MouseMsg {
+			model.handle_mouse(msg)
+		}
+		termkit.KeyMsg {
+			if cmd := model.handle_key(msg) {
+				return model, cmd
+			}
+		}
+		termkit.PasteMsg {
+			if model.session.panes.len > 0 {
+				model.session.panes[model.session.active].screen.reset_scroll()
+				model.session.panes[model.session.active].pty.write(msg.text)
+			}
+		}
+		else {}
+	}
+	return model, termkit.no_cmd
+}
+
+fn put_cell(mut grid [][]string, x int, y int, text string) {
+	if y >= 0 && y < grid.len && x >= 0 && x < grid[y].len {
+		grid[y][x] = text
+	}
+}
+
+// styled_chars splits a rendered line into one-cell strings, keeping any SGR
+// prefix with its glyph. Emitting single cells avoids wide multi-character
+// clusters, which the renderer cannot place reliably in right-hand panes.
+fn styled_chars(line string) []string {
+	mut out := []string{}
+	mut pending := ''
+	mut i := 0
+	for i < line.len {
+		if line[i] == 27 {
+			start := i
+			i++
+			if i < line.len && line[i] == `[` {
+				i++
+				for i < line.len {
+					c := line[i]
+					i++
+					if c >= 0x40 && c <= 0x7e {
+						break
+					}
+				}
+			} else if i < line.len && line[i] == `]` {
+				i++
+				for i < line.len {
+					if line[i] == 7 {
+						i++
+						break
+					}
+					if line[i] == 27 && i + 1 < line.len && line[i + 1] == `\\` {
+						i += 2
+						break
+					}
+					i++
+				}
+			} else if i < line.len {
+				i++
+			}
+			pending += line[start..i]
+			continue
+		}
+		b := line[i]
+		mut n := if b < 0x80 {
+			1
+		} else if b < 0xe0 {
+			2
+		} else if b < 0xf0 {
+			3
+		} else {
+			4
+		}
+		if i + n > line.len {
+			n = 1
+		}
+		out << pending + line[i..i + n]
+		pending = ''
+		i += n
+	}
+	return out
+}
+
+fn (model App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
+	if rect.width < 3 || rect.height < 3 {
+		return
+	}
+	style := if index == model.session.active {
+		model.cfg.theme.focused_border
+	} else {
+		model.cfg.theme.unfocused_border
+	}
+	color := if style == '' { '' } else { '\x1b[${style}m' }
+	reset := if color == '' { '' } else { '\x1b[0m' }
+	put_cell(mut grid, rect.x, rect.y, color + '┌' + reset)
+	put_cell(mut grid, rect.right() - 1, rect.y, color + '┐' + reset)
+	put_cell(mut grid, rect.x, rect.bottom() - 1, color + '└' + reset)
+	put_cell(mut grid, rect.right() - 1, rect.bottom() - 1, color + '┘' + reset)
+	for x in rect.x + 1 .. rect.right() - 1 {
+		put_cell(mut grid, x, rect.y, color + '─' + reset)
+		put_cell(mut grid, x, rect.bottom() - 1, color + '─' + reset)
+	}
+	for y in rect.y + 1 .. rect.bottom() - 1 {
+		put_cell(mut grid, rect.x, y, color + '│' + reset)
+		put_cell(mut grid, rect.right() - 1, y, color + '│' + reset)
+	}
+	mut title := model.session.panes[index].title
+	if title.len > rect.width - 4 {
+		title = title[..rect.width - 4]
+	}
+	put_cell(mut grid, rect.x + 1, rect.y, color + title + reset)
+	lines := model.session.panes[index].screen.render().split('\n')
+	for y, line in lines {
+		if y >= rect.height - 2 {
+			break
+		}
+		mut x := rect.x + 1
+		for cell in styled_chars(line) {
+			if x >= rect.right() - 1 {
+				break
+			}
+			put_cell(mut grid, x, rect.y + 1 + y, cell)
+			x++
+		}
+	}
+}
+
+// view renders the panes and status bar.
+pub fn (model App) view() string {
+	w := if model.width > 0 { model.width } else { 80 }
+	h := if model.height > 1 { model.height - 1 } else { 1 }
+	mut grid := [][]string{len: h, init: []string{len: w, init: ' '}}
+	rects := model.session.rects(layout.Rect{ x: 0, y: 0, width: w, height: h })
+	for i, rect in rects {
+		if i < model.session.panes.len {
+			model.draw_pane(mut grid, rect, i)
+		}
+	}
+	mut lines := []string{len: h, init: ''}
+	for y, row in grid {
+		lines[y] = row.join('')
+	}
+	mut status := format_status(model.cfg, model.status, model.session.active + 1, model.session.panes.len)
+	if status.len > w {
+		status = status[..w]
+	}
+	mut params := []string{}
+	if model.cfg.theme.status_fg != '' {
+		params << model.cfg.theme.status_fg
+	}
+	if model.cfg.theme.status_bg != '' {
+		params << model.cfg.theme.status_bg
+	}
+	mut status_style := ''
+	if params.len > 0 {
+		status_style = '\x1b[${params.join(';')}m'
+	}
+	reset := if status_style == '' { '' } else { '\x1b[0m' }
+	lines << status_style + status + ' '.repeat(if w > status.len { w - status.len } else { 0 }) + reset
+	return lines.join('\n')
+}

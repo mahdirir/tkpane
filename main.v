@@ -1,16 +1,25 @@
 module main
 
 import termkit
+import tkpane.app
+import tkpane.cli
+import tkpane.config
+import tkpane.persist
 
 fn main() {
-	if handle_cli() {
+	if cli.handle() {
 		return
 	}
-	mut app := new_app(0, 0)
-	if saved := load_session() {
-		app.session = restore_session(saved)
-		app.status = 'attached'
+	cfg := config.load()
+	mut model := if saved := persist.load() {
+		app.new_app_from_saved(0, 0, cfg, saved)
+	} else {
+		app.new_app_with_config(0, 0, cfg)
 	}
-	mut program := termkit.new_program(&app, termkit.ProgramOpts{ alt_screen: true, mouse: true })
+	opts := termkit.ProgramOpts{
+		alt_screen: cfg.behavior.alt_screen
+		mouse:      cfg.behavior.mouse
+	}
+	mut program := termkit.new_program(&model, opts)
 	program.run() or { panic(err) }
 }

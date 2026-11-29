@@ -1,4 +1,4 @@
-module main
+module screen
 
 import termkit
 

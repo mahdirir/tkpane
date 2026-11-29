@@ -1,8 +1,8 @@
-module main
+module screen
 
 import termkit
 
-pub const max_history = 2000
+pub const default_history = 2000
 
 // Cell is one visible character on a pane's screen.
 pub struct Cell {
@@ -42,6 +42,7 @@ pub mut:
 	attrs          u8
 	title          string
 	cursor_visible bool = true
+	max_history    int  = default_history
 mut:
 	cells         []Cell
 	saved_cx      int
@@ -107,7 +108,8 @@ fn (mut s Screen) push_history(row []Cell) {
 		return
 	}
 	s.history << row.clone()
-	if s.history.len > max_history {
+	limit := if s.max_history > 0 { s.max_history } else { default_history }
+	if s.history.len > limit {
 		s.history.delete(0)
 	}
 	if s.view_offset > 0 {
@@ -144,6 +146,11 @@ fn (s Screen) cells_at(y int) []Cell {
 		return []Cell{len: s.cols, init: Cell{}}
 	}
 	return s.cells[idx..idx + s.cols]
+}
+
+// history_len reports how many lines are retained in scrollback.
+pub fn (s Screen) history_len() int {
+	return s.history.len
 }
 
 // scroll_up moves the viewing window back into scrollback.

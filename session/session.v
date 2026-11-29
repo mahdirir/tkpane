@@ -1,7 +1,9 @@
-module main
+module session
 
 import termkit
 import termkit.layout
+import tkpane.screen
+import tkpane.tty
 
 pub const split_horizontal = 0
 pub const split_vertical = 1
@@ -12,8 +14,8 @@ pub mut:
 	id      int
 	title   string = 'pane'
 	command string
-	screen  Screen
-	pty     Pty
+	screen  screen.Screen
+	pty     tty.Pty
 	cols    int
 	rows    int
 }
@@ -23,11 +25,12 @@ pub mut:
 // so the pane list and the rectangle list always stay in step.
 pub struct Session {
 pub mut:
-	panes     []Pane
-	active    int
-	splits    []int
-	fractions []f32
-	next_id   int = 1
+	panes            []Pane
+	active           int
+	splits           []int
+	fractions        []f32
+	next_id          int = 1
+	default_fraction f32 = 0.5
 }
 
 // new_session creates a session with one pane.
@@ -36,7 +39,7 @@ pub fn new_session(cols int, rows int) Session {
 	s.panes << Pane{
 		id:     1
 		title:  'pane 1'
-		screen: new_screen(cols, rows)
+		screen: screen.new_screen(cols, rows)
 		cols:   cols
 		rows:   rows
 	}
@@ -108,11 +111,12 @@ pub fn (mut s Session) split(direction int) bool {
 	id := s.next_id
 	s.next_id++
 	s.splits << direction
-	s.fractions << f32(0.5)
+	fraction := if s.default_fraction > 0 { s.default_fraction } else { f32(0.5) }
+	s.fractions << fraction
 	s.panes.insert(1, Pane{
 		id:     id
 		title:  'pane ${id}'
-		screen: new_screen(1, 1)
+		screen: screen.new_screen(1, 1)
 	})
 	s.active = 1
 	return true
@@ -257,4 +261,66 @@ pub fn key_action(msg termkit.KeyMsg) string {
 		}
 	}
 	return ''
+}
+
+// SavedPane is the on-disk form of one pane. Live child processes cannot be
+// serialized, so attaching restores screens and layout with fresh shells.
+pub struct SavedPane {
+pub mut:
+	id      int
+	title   string
+	command string
+	screen  screen.SavedScreen
+}
+
+// SavedSession is the on-disk form of a detached session.
+pub struct SavedSession {
+pub mut:
+	panes     []SavedPane
+	splits    []int
+	fractions []f32
+	active    int
+}
+
+// snapshot captures everything that can be restored across a detach.
+pub fn snapshot(s &Session) SavedSession {
+	mut out := SavedSession{
+		splits:    s.splits.clone()
+		fractions: s.fractions.clone()
+		active:    s.active
+	}
+	for pane in s.panes {
+		out.panes << SavedPane{
+			id:      pane.id
+			title:   pane.title
+			command: pane.command
+			screen:  pane.screen.dump()
+		}
+	}
+	return out
+}
+
+// restore rebuilds a session from a snapshot.
+pub fn restore(d SavedSession) Session {
+	mut s := Session{}
+	mut largest_id := 0
+	for saved in d.panes {
+		s.panes << Pane{
+			id:      saved.id
+			title:   saved.title
+			command: saved.command
+			screen:  screen.restore_screen(saved.screen)
+		}
+		if saved.id > largest_id {
+			largest_id = saved.id
+		}
+	}
+	s.splits = d.splits.clone()
+	s.fractions = d.fractions.clone()
+	s.active = if d.active >= 0 && d.active < s.panes.len { d.active } else { 0 }
+	s.next_id = largest_id + 1
+	if s.next_id < 2 {
+		s.next_id = 2
+	}
+	return s
 }
