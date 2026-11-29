@@ -23,6 +23,7 @@ pub mut:
 	status     string
 	renaming   bool
 	rename_buf string
+	drag_split int = -1
 }
 
 // new_app creates an app with one pane.
@@ -36,7 +37,7 @@ pub fn new_app(width int, height int) App {
 		width:   if width > 0 { width } else { 80 }
 		height:  if height > 0 { height } else { 24 }
 	}
-	app.session.layout(layout.Rect{ x: 0, y: 0, width: app.width, height: app.height - 1 })
+	app.relayout()
 	app.status = 'ready'
 	return app
 }
@@ -59,7 +60,7 @@ fn (mut app App) close_active() {
 	}
 	app.session.panes[app.session.active].pty.close()
 	app.session.close()
-	app.session.layout(layout.Rect{ x: 0, y: 0, width: app.width, height: app.height - 1 })
+	app.relayout()
 }
 
 fn (mut app App) rename_active() {
@@ -158,12 +159,33 @@ fn (mut app App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
 		app.status = 'rename pane: ${app.rename_buf}'
 		return none
 	}
+	if app.session.panes.len > 0 {
+		mut screen := &app.session.panes[app.session.active].screen
+		match msg.key {
+			termkit.key_page_up {
+				screen.scroll_up(5)
+				app.status = 'scrollback ${screen.scrolled()}'
+				return none
+			}
+			termkit.key_page_down {
+				screen.scroll_down(5)
+				app.status = 'scrollback ${screen.scrolled()}'
+				return none
+			}
+			termkit.key_home {
+				screen.reset_scroll()
+				app.status = 'live'
+				return none
+			}
+			else {}
+		}
+	}
 	action := key_action(msg)
 	match action {
 		'split_v', 'split_h' {
 			direction := if action == 'split_v' { split_vertical } else { split_horizontal }
 			app.session.split(direction)
-			app.session.layout(layout.Rect{ x: 0, y: 0, width: app.width, height: app.height - 1 })
+			app.relayout()
 			app.start_pane(app.session.active)
 			app.status = 'split'
 			return none
@@ -186,16 +208,106 @@ fn (mut app App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
 			app.rename_active()
 			return none
 		}
+		'detach' {
+			app.detach()
+			return termkit.quit()
+		}
 		'quit' {
+			remove_session()
 			return termkit.quit()
 		}
 		else {}
 	}
 	bytes := key_bytes(msg)
 	if bytes != '' && app.session.panes.len > 0 {
+		app.session.panes[app.session.active].screen.reset_scroll()
 		app.session.panes[app.session.active].pty.write(bytes)
 	}
 	return none
+}
+
+// detach saves the session for a later attach and stops every child.
+fn (mut app App) detach() {
+	save_session(app.session) or {
+		app.status = err.msg()
+		return
+	}
+	for i in 0 .. app.session.panes.len {
+		app.session.panes[i].pty.close()
+	}
+	app.status = 'detached'
+}
+
+fn (app App) area() layout.Rect {
+	return layout.Rect{ x: 0, y: 0, width: app.width, height: app.height - 1 }
+}
+
+// border_at finds the split whose divider is under the pointer.
+fn (app App) border_at(x int, y int) int {
+	area := app.area()
+	for i, dir in app.session.splits {
+		r := app.session.split_rect(i, area) or { continue }
+		f := app.session.fraction(i)
+		if dir == split_vertical {
+			mut w := int(f * f32(r.width))
+			if w < 1 {
+				w = 1
+			}
+			b := r.x + w - 1
+			if y >= r.y && y < r.bottom() && x >= b - 1 && x <= b {
+				return i
+			}
+		} else {
+			mut h := int(f * f32(r.height))
+			if h < 1 {
+				h = 1
+			}
+			b := r.y + h - 1
+			if x >= r.x && x < r.right() && y >= b - 1 && y <= b {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+fn (mut app App) handle_mouse(msg termkit.MouseMsg) {
+	match msg.action {
+		.down {
+			if msg.button == .left {
+				app.drag_split = app.border_at(msg.x, msg.y)
+				if app.drag_split >= 0 {
+					app.status = 'resizing split ${app.drag_split + 1}'
+				}
+			}
+		}
+		.drag {
+			if app.drag_split < 0 || msg.button != .left {
+				return
+			}
+			area := app.area()
+			r := app.session.split_rect(app.drag_split, area) or { return }
+			dir := app.session.splits[app.drag_split]
+			mut f := f32(0.5)
+			if dir == split_vertical && r.width > 0 {
+				f = f32(msg.x - r.x + 1) / f32(r.width)
+			} else if dir == split_horizontal && r.height > 0 {
+				f = f32(msg.y - r.y + 1) / f32(r.height)
+			}
+			app.session.set_fraction(app.drag_split, f)
+			app.session.layout(area)
+			for i in 0 .. app.session.panes.len {
+				app.session.panes[i].pty.resize(app.session.panes[i].cols, app.session.panes[i].rows)
+			}
+		}
+		.up {
+			if app.drag_split >= 0 {
+				app.status = 'resized'
+			}
+			app.drag_split = -1
+		}
+		else {}
+	}
 }
 
 fn (mut app App) poll() {
@@ -204,13 +316,34 @@ fn (mut app App) poll() {
 		data := pane.pty.read_available()
 		if data != '' {
 			pane.screen.feed(data)
+			if pane.screen.title != '' && pane.title != pane.screen.title {
+				pane.title = pane.screen.title
+			}
+		}
+		if !pane.pty.alive() && app.status != 'pane ${i + 1} exited' {
+			app.status = 'pane ${i + 1} exited'
 		}
 	}
 }
 
-// init starts the first pane and a polling timer.
+fn (mut app App) relayout() {
+	app.session.layout(app.area())
+	for i in 0 .. app.session.panes.len {
+		app.session.panes[i].pty.resize(app.session.panes[i].cols, app.session.panes[i].rows)
+	}
+}
+
+// init starts every restored pane and a polling timer.
 pub fn (mut app App) init() termkit.Cmd {
-	app.start_pane(0)
+	app.relayout()
+	for i in 0 .. app.session.panes.len {
+		app.start_pane(i)
+	}
+	queued := pending_input()
+	if queued != '' && app.session.panes.len > 0 {
+		app.session.panes[app.session.active].pty.write(queued)
+		clear_pending_input()
+	}
 	return termkit.every(1, 60 * time.millisecond, poll_msg)
 }
 
@@ -223,11 +356,10 @@ pub fn (mut app App) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 		termkit.WindowSizeMsg {
 			app.width = msg.width
 			app.height = msg.height
-			app.session.layout(layout.Rect{ x: 0, y: 0, width: app.width, height: app.height - 1 })
-			for i in 0 .. app.session.panes.len {
-				mut pane := &app.session.panes[i]
-				pane.pty.resize(pane.cols, pane.rows)
-			}
+			app.relayout()
+		}
+		termkit.MouseMsg {
+			app.handle_mouse(msg)
 		}
 		termkit.KeyMsg {
 			if cmd := app.handle_key(msg) {
@@ -236,6 +368,7 @@ pub fn (mut app App) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 		}
 		termkit.PasteMsg {
 			if app.session.panes.len > 0 {
+				app.session.panes[app.session.active].screen.reset_scroll()
 				app.session.panes[app.session.active].pty.write(msg.text)
 			}
 		}
@@ -248,6 +381,65 @@ fn put_cell(mut grid [][]string, x int, y int, text string) {
 	if y >= 0 && y < grid.len && x >= 0 && x < grid[y].len {
 		grid[y][x] = text
 	}
+}
+
+// styled_chars splits a rendered line into one-cell strings, keeping any SGR
+// prefix with its glyph. Emitting single cells avoids wide multi-character
+// clusters, which the renderer cannot place reliably in right-hand panes.
+fn styled_chars(line string) []string {
+	mut out := []string{}
+	mut pending := ''
+	mut i := 0
+	for i < line.len {
+		if line[i] == 27 {
+			start := i
+			i++
+			if i < line.len && line[i] == `[` {
+				i++
+				for i < line.len {
+					c := line[i]
+					i++
+					if c >= 0x40 && c <= 0x7e {
+						break
+					}
+				}
+			} else if i < line.len && line[i] == `]` {
+				i++
+				for i < line.len {
+					if line[i] == 7 {
+						i++
+						break
+					}
+					if line[i] == 27 && i + 1 < line.len && line[i + 1] == `\\` {
+						i += 2
+						break
+					}
+					i++
+				}
+			} else if i < line.len {
+				i++
+			}
+			pending += line[start..i]
+			continue
+		}
+		b := line[i]
+		mut n := if b < 0x80 {
+			1
+		} else if b < 0xe0 {
+			2
+		} else if b < 0xf0 {
+			3
+		} else {
+			4
+		}
+		if i + n > line.len {
+			n = 1
+		}
+		out << pending + line[i..i + n]
+		pending = ''
+		i += n
+	}
+	return out
 }
 
 fn (app App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
@@ -278,7 +470,14 @@ fn (app App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
 		if y >= rect.height - 2 {
 			break
 		}
-		put_cell(mut grid, rect.x + 1, rect.y + 1 + y, line)
+		mut x := rect.x + 1
+		for cell in styled_chars(line) {
+			if x >= rect.right() - 1 {
+				break
+			}
+			put_cell(mut grid, x, rect.y + 1 + y, cell)
+			x++
+		}
 	}
 }
 

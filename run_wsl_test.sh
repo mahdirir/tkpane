@@ -31,10 +31,10 @@ timeout 15 script -q -c 'stty -echo -ixon; exec /tmp/tkpane-wsl-test/tkpane' \
 code=$?
 
 echo "run_code=$code"
-echo "command_output=$(grep -a -F -c 40111 "$work/run.out")"
-echo "split_visible=$(grep -a -F -c 'pane 2' "$work/run.out")"
+echo "pane1_output=$(grep -a -F -c 40111 "$work/run.out")"
+echo "pane2_output=$(grep -a -F -c 50222 "$work/run.out")"
 
-if [ "$code" -eq 0 ] && grep -a -q -F 40111 "$work/run.out" && grep -a -q -F 'pane 2' "$work/run.out"; then
+if [ "$code" -eq 0 ] && grep -a -q -F 40111 "$work/run.out" && grep -a -q -F 50222 "$work/run.out"; then
   echo PASS
 else
   tail -c 500 "$work/run.out" | cat -v

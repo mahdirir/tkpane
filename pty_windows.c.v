@@ -147,7 +147,12 @@ pub fn (mut p Pty) read_available() string {
 		return ''
 	}
 	mut available := C.DWORD(0)
-	if !C.PeekNamedPipe(p.out_read, unsafe { nil }, 0, unsafe { nil }, voidptr(&available), unsafe { nil }) || available == 0 {
+	if !C.PeekNamedPipe(p.out_read, unsafe { nil }, 0, unsafe { nil }, voidptr(&available), unsafe { nil }) {
+		// Broken pipe: the child exited and closed its output handle.
+		p.running = false
+		return ''
+	}
+	if available == 0 {
 		return ''
 	}
 	n := if available > 8192 { 8192 } else { int(available) }

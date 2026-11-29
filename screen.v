@@ -2,6 +2,8 @@ module main
 
 import termkit
 
+pub const max_history = 2000
+
 // Cell is one visible character on a pane's screen.
 pub struct Cell {
 pub mut:
@@ -11,25 +13,48 @@ pub mut:
 	attrs u8
 }
 
+// SavedScreen is the serializable form of a Screen, used by detach/attach.
+pub struct SavedScreen {
+pub mut:
+	cols           int
+	rows           int
+	cx             int
+	cy             int
+	fg             string
+	bg             string
+	attrs          u8
+	title          string
+	cursor_visible bool
+	cells          []Cell
+	history        [][]Cell
+}
+
 // Screen is the visible state of a pane. It is independent of the terminal so
 // it can be fed and inspected in tests without a PTY.
 pub struct Screen {
 pub mut:
-	cols  int
-	rows  int
-	cx    int
-	cy    int
-	fg    string
-	bg    string
-	attrs u8
+	cols           int
+	rows           int
+	cx             int
+	cy             int
+	fg             string
+	bg             string
+	attrs          u8
+	title          string
+	cursor_visible bool = true
 mut:
-	cells     []Cell
-	saved_cx  int
-	saved_cy  int
-	state     u8
-	params    string
-	utf8_need int
-	utf8_buf  []u8
+	cells         []Cell
+	saved_cx      int
+	saved_cy      int
+	state         u8
+	params        string
+	utf8_need     int
+	utf8_buf      []u8
+	osc_buf       string
+	history       [][]Cell
+	view_offset   int
+	scroll_top    int
+	scroll_bottom int = -1
 }
 
 // new_screen creates a blank screen of the given size.
@@ -59,6 +84,127 @@ pub fn (mut s Screen) resize(cols int, rows int) {
 	if s.cy >= rows {
 		s.cy = rows - 1
 	}
+	if s.scroll_bottom >= rows || s.scroll_top >= rows {
+		s.scroll_top = 0
+		s.scroll_bottom = -1
+	}
+	s.view_offset = 0
+}
+
+fn (s Screen) row_copy(y int) []Cell {
+	mut row := []Cell{len: s.cols, init: Cell{}}
+	if y < 0 || y >= s.rows || s.cells.len == 0 {
+		return row
+	}
+	for x in 0 .. s.cols {
+		row[x] = s.cells[y * s.cols + x]
+	}
+	return row
+}
+
+fn (mut s Screen) push_history(row []Cell) {
+	if s.cols <= 0 || row.len == 0 {
+		return
+	}
+	s.history << row.clone()
+	if s.history.len > max_history {
+		s.history.delete(0)
+	}
+	if s.view_offset > 0 {
+		s.view_offset++
+	}
+}
+
+// cells_at returns one row of what is currently displayed. A positive view
+// offset shows scrollback instead of the live screen.
+fn (s Screen) cells_at(y int) []Cell {
+	if y < 0 || y >= s.rows {
+		return []Cell{len: s.cols, init: Cell{}}
+	}
+	if s.view_offset <= 0 || s.history.len == 0 {
+		return s.row_copy(y)
+	}
+	start := s.history.len - s.view_offset + y
+	if start < 0 {
+		return []Cell{len: s.cols, init: Cell{}}
+	}
+	if start < s.history.len {
+		row := s.history[start]
+		if row.len >= s.cols {
+			return row[..s.cols]
+		}
+		mut padded := row.clone()
+		for _ in row.len .. s.cols {
+			padded << Cell{}
+		}
+		return padded
+	}
+	idx := (start - s.history.len) * s.cols
+	if idx < 0 || idx + s.cols > s.cells.len {
+		return []Cell{len: s.cols, init: Cell{}}
+	}
+	return s.cells[idx..idx + s.cols]
+}
+
+// scroll_up moves the viewing window back into scrollback.
+pub fn (mut s Screen) scroll_up(n int) {
+	limit := s.history.len
+	s.view_offset += if n < 1 { 1 } else { n }
+	if s.view_offset > limit {
+		s.view_offset = limit
+	}
+}
+
+// scroll_down moves the viewing window toward the live screen.
+pub fn (mut s Screen) scroll_down(n int) {
+	s.view_offset -= if n < 1 { 1 } else { n }
+	if s.view_offset < 0 {
+		s.view_offset = 0
+	}
+}
+
+// scrolled reports how many lines back the view is.
+pub fn (s Screen) scrolled() int {
+	return s.view_offset
+}
+
+// reset_scroll returns the view to the live screen.
+pub fn (mut s Screen) reset_scroll() {
+	s.view_offset = 0
+}
+
+// dump returns a serializable snapshot of the screen.
+pub fn (s Screen) dump() SavedScreen {
+	return SavedScreen{
+		cols:           s.cols
+		rows:           s.rows
+		cx:             s.cx
+		cy:             s.cy
+		fg:             s.fg
+		bg:             s.bg
+		attrs:          s.attrs
+		title:          s.title
+		cursor_visible: s.cursor_visible
+		cells:          s.cells.clone()
+		history:        s.history.clone()
+	}
+}
+
+// restore_screen rebuilds a screen from a snapshot.
+pub fn restore_screen(d SavedScreen) Screen {
+	mut s := new_screen(d.cols, d.rows)
+	s.cx = d.cx
+	s.cy = d.cy
+	s.fg = d.fg
+	s.bg = d.bg
+	s.attrs = d.attrs
+	s.title = d.title
+	s.cursor_visible = d.cursor_visible
+	if d.cells.len == d.cols * d.rows {
+		s.cells = d.cells.clone()
+	}
+	s.history = d.history.clone()
+	return s
 }
 
 // put writes one character at the cursor, wrapping at the right edge.
@@ -83,21 +229,73 @@ pub fn (mut s Screen) carriage_return() {
 	s.cx = 0
 }
 
-// line_feed moves down one line, scrolling when at the bottom.
+fn (s Screen) scroll_bounds() (int, int) {
+	bottom := if s.scroll_bottom >= 0 && s.scroll_bottom < s.rows {
+		s.scroll_bottom
+	} else {
+		s.rows - 1
+	}
+	top := if s.scroll_top >= 0 && s.scroll_top <= bottom {
+		s.scroll_top
+	} else {
+		0
+	}
+	return top, bottom
+}
+
+// scroll_region_up shifts a region up one line and keeps the old top line in
+// scrollback.
+pub fn (mut s Screen) scroll_region_up() {
+	if s.rows <= 0 || s.cols <= 0 {
+		return
+	}
+	top, bottom := s.scroll_bounds()
+	s.push_history(s.row_copy(top))
+	for y in top .. bottom {
+		for x in 0 .. s.cols {
+			s.cells[y * s.cols + x] = s.cells[(y + 1) * s.cols + x]
+		}
+	}
+	for x in 0 .. s.cols {
+		s.cells[bottom * s.cols + x] = Cell{}
+	}
+}
+
+// scroll_region_down shifts a region down one line.
+pub fn (mut s Screen) scroll_region_down() {
+	if s.rows <= 0 || s.cols <= 0 {
+		return
+	}
+	top, bottom := s.scroll_bounds()
+	for i in 0 .. bottom - top {
+		y := bottom - 1 - i
+		for x in 0 .. s.cols {
+			s.cells[(y + 1) * s.cols + x] = s.cells[y * s.cols + x]
+		}
+	}
+	for x in 0 .. s.cols {
+		s.cells[top * s.cols + x] = Cell{}
+	}
+}
+
+// line_feed moves down one line, scrolling when at the bottom of the region.
 pub fn (mut s Screen) line_feed() {
-	if s.cy + 1 < s.rows {
+	_, bottom := s.scroll_bounds()
+	if s.cy < bottom {
 		s.cy++
 		return
 	}
-	for x in 0 .. s.cols {
-		s.cells[x] = Cell{}
+	s.scroll_region_up()
+}
+
+// reverse_index moves up one line, scrolling down at the top of the region.
+pub fn (mut s Screen) reverse_index() {
+	top, _ := s.scroll_bounds()
+	if s.cy > top {
+		s.cy--
+		return
 	}
-	for y in 1 .. s.rows {
-		for x in 0 .. s.cols {
-			s.cells[(y - 1) * s.cols + x] = s.cells[y * s.cols + x]
-			s.cells[y * s.cols + x] = Cell{}
-		}
-	}
+	s.scroll_region_down()
 }
 
 // backspace moves one column left without erasing.
@@ -141,10 +339,141 @@ pub fn (mut s Screen) set_cursor(row int, col int) {
 	s.cx = if c - 1 >= s.cols { s.cols - 1 } else { c - 1 }
 }
 
+// set_column implements CSI G (one-based).
+pub fn (mut s Screen) set_column(col int) {
+	c := if col < 1 { 1 } else { col }
+	s.cx = if c - 1 >= s.cols { s.cols - 1 } else { c - 1 }
+}
+
+// set_row implements CSI d (one-based).
+pub fn (mut s Screen) set_row(row int) {
+	r := if row < 1 { 1 } else { row }
+	s.cy = if r - 1 >= s.rows { s.rows - 1 } else { r - 1 }
+}
+
+// save_cursor stores the cursor for CSI s and ESC 7.
+pub fn (mut s Screen) save_cursor() {
+	s.saved_cx = s.cx
+	s.saved_cy = s.cy
+}
+
+// restore_cursor restores the cursor for CSI u and ESC 8.
+pub fn (mut s Screen) restore_cursor() {
+	s.cx = s.saved_cx
+	s.cy = s.saved_cy
+	if s.cx >= s.cols {
+		s.cx = s.cols - 1
+	}
+	if s.cy >= s.rows {
+		s.cy = s.rows - 1
+	}
+}
+
+// set_scroll_region implements CSI r; an empty parameter resets it.
+pub fn (mut s Screen) set_scroll_region(top int, bottom int) {
+	if top < 1 || bottom < top || bottom > s.rows {
+		s.scroll_top = 0
+		s.scroll_bottom = -1
+		return
+	}
+	s.scroll_top = top - 1
+	s.scroll_bottom = bottom - 1
+	s.cy = s.scroll_top
+	s.cx = 0
+}
+
+pub fn (mut s Screen) scroll_up_lines(n int) {
+	count := if n < 1 { 1 } else { n }
+	for _ in 0 .. count {
+		s.scroll_region_up()
+	}
+}
+
+pub fn (mut s Screen) scroll_down_lines(n int) {
+	count := if n < 1 { 1 } else { n }
+	for _ in 0 .. count {
+		s.scroll_region_down()
+	}
+}
+
+pub fn (mut s Screen) insert_lines(n int) {
+	count := if n < 1 { 1 } else { n }
+	top, bottom := s.scroll_bounds()
+	if s.cy < top || s.cy > bottom {
+		return
+	}
+	for _ in 0 .. count {
+		for i in 0 .. bottom - s.cy {
+			y := bottom - 1 - i
+			for x in 0 .. s.cols {
+				s.cells[(y + 1) * s.cols + x] = s.cells[y * s.cols + x]
+			}
+		}
+		for x in 0 .. s.cols {
+			s.cells[s.cy * s.cols + x] = Cell{}
+		}
+	}
+}
+
+pub fn (mut s Screen) delete_lines(n int) {
+	count := if n < 1 { 1 } else { n }
+	top, bottom := s.scroll_bounds()
+	if s.cy < top || s.cy > bottom {
+		return
+	}
+	for _ in 0 .. count {
+		for y in s.cy .. bottom {
+			for x in 0 .. s.cols {
+				s.cells[y * s.cols + x] = if y + 1 <= bottom {
+					s.cells[(y + 1) * s.cols + x]
+				} else {
+					Cell{}
+				}
+			}
+		}
+	}
+}
+
+pub fn (mut s Screen) insert_chars(n int) {
+	count := if n < 1 { 1 } else { n }
+	if s.cx < 0 || s.cx >= s.cols {
+		return
+	}
+	row := s.cy * s.cols
+	for _ in 0 .. count {
+		for i in 0 .. s.cols - 1 - s.cx {
+			x := s.cols - 1 - i
+			s.cells[row + x] = s.cells[row + x - 1]
+		}
+		s.cells[row + s.cx] = Cell{}
+	}
+}
+
+pub fn (mut s Screen) delete_chars(n int) {
+	count := if n < 1 { 1 } else { n }
+	if s.cx < 0 || s.cx >= s.cols {
+		return
+	}
+	row := s.cy * s.cols
+	for _ in 0 .. count {
+		for x in s.cx .. s.cols {
+			s.cells[row + x] = if x + 1 < s.cols { s.cells[row + x + 1] } else { Cell{} }
+		}
+	}
+}
+
 fn (mut s Screen) erase_range(from int, to int) {
 	for x in from .. to {
-		s.cells[x] = Cell{}
+		if x >= 0 && x < s.cells.len {
+			s.cells[x] = Cell{}
+		}
 	}
+}
+
+pub fn (mut s Screen) erase_chars(n int) {
+	count := if n < 1 { 1 } else { n }
+	start := s.cy * s.cols + s.cx
+	s.erase_range(start, if start + count <= s.cells.len { start + count } else { s.cells.len })
 }
 
 // erase_display implements CSI J modes 0 (cursor to end), 1 (start to cursor)
@@ -193,8 +522,9 @@ pub fn (s Screen) render() string {
 		current_fg = ''
 		current_bg = ''
 		current_attrs = 0
+		row := s.cells_at(y)
 		for x in 0 .. s.cols {
-			c := s.cells[y * s.cols + x]
+			c := row[x]
 			if c.fg != current_fg || c.bg != current_bg || c.attrs != current_attrs {
 				line += '\x1b[0m'
 				if c.fg != '' {

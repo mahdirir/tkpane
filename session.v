@@ -19,14 +19,15 @@ pub mut:
 }
 
 // Session holds the panes, their split directions and the selected pane.
-// Splitting always divides the first rectangle, which keeps the layout
-// deterministic and easy to reproduce in tests.
+// Each split divides the rectangle at the same index in the derived layout,
+// so the pane list and the rectangle list always stay in step.
 pub struct Session {
 pub mut:
-	panes   []Pane
-	active  int
-	splits  []int
-	next_id int = 1
+	panes     []Pane
+	active    int
+	splits    []int
+	fractions []f32
+	next_id   int = 1
 }
 
 // new_session creates a session with one pane.
@@ -43,33 +44,98 @@ pub fn new_session(cols int, rows int) Session {
 	return s
 }
 
-// split adds a pane and divides the first rectangle along direction.
+fn fraction_at(s &Session, index int) f32 {
+	if index < 0 || index >= s.fractions.len {
+		return 0.5
+	}
+	f := s.fractions[index]
+	if f < 0.05 {
+		return 0.05
+	}
+	if f > 0.95 {
+		return 0.95
+	}
+	return f
+}
+
+fn divide_first(mut out []layout.Rect, dir int, f f32) {
+	if out.len == 0 {
+		return
+	}
+	r := out[0]
+	mut first := layout.Rect{}
+	mut second := layout.Rect{}
+	if dir == split_vertical {
+		mut w := int(f * f32(r.width))
+		if w < 1 {
+			w = 1
+		}
+		if w >= r.width {
+			w = r.width - 1
+		}
+		first = layout.Rect{ x: r.x, y: r.y, width: w, height: r.height }
+		second = layout.Rect{ x: r.x + w, y: r.y, width: r.width - w, height: r.height }
+	} else {
+		mut h := int(f * f32(r.height))
+		if h < 1 {
+			h = 1
+		}
+		if h >= r.height {
+			h = r.height - 1
+		}
+		first = layout.Rect{ x: r.x, y: r.y, width: r.width, height: h }
+		second = layout.Rect{ x: r.x, y: r.y + h, width: r.width, height: r.height - h }
+	}
+	out[0] = first
+	out.insert(1, second)
+}
+
+// split divides the focused pane and selects the new pane. The focused pane
+// is moved to the first rectangle so the new split applies exactly to it.
 pub fn (mut s Session) split(direction int) bool {
 	if direction != split_horizontal && direction != split_vertical {
 		return false
 	}
+	if s.panes.len == 0 {
+		return false
+	}
+	if s.active > 0 {
+		tmp := s.panes[0]
+		s.panes[0] = s.panes[s.active]
+		s.panes[s.active] = tmp
+		s.active = 0
+	}
 	id := s.next_id
 	s.next_id++
 	s.splits << direction
-	s.panes << Pane{
+	s.fractions << f32(0.5)
+	s.panes.insert(1, Pane{
 		id:     id
 		title:  'pane ${id}'
 		screen: new_screen(1, 1)
-	}
-	s.active = s.panes.len - 1
+	})
+	s.active = 1
 	return true
 }
 
-// close removes the selected pane. The last pane cannot be closed.
+// close removes the selected pane and the split that created it. The base
+// pane cannot be removed; closing it removes its neighbour instead.
 pub fn (mut s Session) close() bool {
 	if s.panes.len <= 1 {
 		return false
 	}
-	s.panes.delete(s.active)
-	if s.active < s.splits.len {
-		s.splits.delete(s.active)
-	} else if s.splits.len > 0 {
-		s.splits.delete(s.splits.len - 1)
+	i := if s.active > 0 { s.active } else { 1 }
+	s.panes.delete(i)
+	if s.splits.len > 0 {
+		idx := s.splits.len - i
+		if idx >= 0 && idx < s.splits.len {
+			s.splits.delete(idx)
+			s.fractions.delete(idx)
+		} else {
+			last := s.splits.len - 1
+			s.splits.delete(last)
+			s.fractions.delete(last)
+		}
 	}
 	if s.active >= s.panes.len {
 		s.active = s.panes.len - 1
@@ -91,27 +157,41 @@ pub fn (mut s Session) focus_prev() {
 	}
 }
 
+// set_fraction changes how the given split divides its rectangle.
+pub fn (mut s Session) set_fraction(index int, value f32) bool {
+	if index < 0 || index >= s.fractions.len {
+		return false
+	}
+	s.fractions[index] = value
+	if s.fractions[index] < 0.05 {
+		s.fractions[index] = 0.05
+	}
+	if s.fractions[index] > 0.95 {
+		s.fractions[index] = 0.95
+	}
+	return true
+}
+
+// split_rect returns the rectangle that split index divides.
+pub fn (s Session) split_rect(index int, area layout.Rect) ?layout.Rect {
+	if index < 0 || index >= s.splits.len {
+		return none
+	}
+	mut out := [area]
+	for i, dir in s.splits {
+		if i == index {
+			return out[0]
+		}
+		divide_first(mut out, dir, fraction_at(s, i))
+	}
+	return none
+}
+
 // rects computes one rectangle per pane for the given area.
 pub fn (s Session) rects(area layout.Rect) []layout.Rect {
 	mut out := [area]
-	for dir in s.splits {
-		if out.len == 0 {
-			break
-		}
-		r := out[0]
-		mut first := layout.Rect{}
-		mut second := layout.Rect{}
-		if dir == split_vertical {
-			w := r.width / 2
-			first = layout.Rect{ x: r.x, y: r.y, width: w, height: r.height }
-			second = layout.Rect{ x: r.x + w, y: r.y, width: r.width - w, height: r.height }
-		} else {
-			h := r.height / 2
-			first = layout.Rect{ x: r.x, y: r.y, width: r.width, height: h }
-			second = layout.Rect{ x: r.x, y: r.y + h, width: r.width, height: r.height - h }
-		}
-		out[0] = first
-		out.insert(1, second)
+	for i, dir in s.splits {
+		divide_first(mut out, dir, fraction_at(s, i))
 	}
 	return out
 }
@@ -141,6 +221,11 @@ pub fn (s &Session) active_pane() &Pane {
 }
 
 // key_action maps a termkit key to an app action name.
+// fraction returns the current split ratio, clamped to a usable range.
+pub fn (s Session) fraction(index int) f32 {
+	return fraction_at(s, index)
+}
+
 pub fn key_action(msg termkit.KeyMsg) string {
 	if msg.is_ctrl() {
 		match msg.key {
@@ -164,6 +249,9 @@ pub fn key_action(msg termkit.KeyMsg) string {
 			}
 			'r' {
 				return 'rename'
+			}
+			'x' {
+				return 'detach'
 			}
 			else {}
 		}

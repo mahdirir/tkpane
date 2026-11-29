@@ -77,3 +77,34 @@ fn test_app_accepts_paste_msg() {
 	app.update(termkit.PasteMsg{ text: 'hello' })
 	assert app.session.panes.len == 1
 }
+
+fn test_styled_chars_keeps_colors_per_cell() {
+	cells := styled_chars('\x1b[31mab\x1b[0m')
+	assert cells.len == 2
+	assert cells[0] == '\x1b[31ma'
+	assert cells[1] == 'b'
+}
+
+fn test_app_scrollback_keys() {
+	mut app := new_app(40, 10)
+	for _ in 0 .. 12 {
+		app.session.panes[0].screen.feed('line\r\n')
+	}
+	assert app.session.panes[0].screen.history.len > 0
+	app.update(termkit.KeyMsg{ key: termkit.key_page_up })
+	assert app.session.panes[0].screen.scrolled() > 0
+	app.update(termkit.KeyMsg{ key: termkit.key_home })
+	assert app.session.panes[0].screen.scrolled() == 0
+}
+
+fn test_app_mouse_resizes_split() {
+	mut app := new_app(80, 24)
+	app.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	assert app.session.splits.len == 1
+	app.update(termkit.MouseMsg{ x: 39, y: 2, button: .left, action: .down })
+	assert app.drag_split == 0
+	app.update(termkit.MouseMsg{ x: 20, y: 2, button: .left, action: .drag })
+	assert app.session.fraction(0) < 0.5
+	app.update(termkit.MouseMsg{ action: .up })
+	assert app.drag_split == -1
+}

@@ -71,6 +71,67 @@ fn test_screen_partial_escape_and_utf8() {
 fn test_screen_truecolor_from_ansi() {
 	mut s := new_screen(2, 1)
 	s.feed('\x1b[38;2;10;20;30mZ')
-	assert s.cells[0].fg == '2;10;20;30'
-	assert s.render().contains('\x1b[2;10;20;30m')
+	assert s.cells[0].fg == '38;2;10;20;30'
+	assert s.render().contains('\x1b[38;2;10;20;30m')
+}
+
+fn test_screen_256_color_from_ansi() {
+	mut s := new_screen(2, 1)
+	s.feed('\x1b[48;5;42mA')
+	assert s.cells[0].bg == '48;5;42'
+	assert s.render().contains('\x1b[48;5;42m')
+}
+
+fn test_screen_scrollback() {
+	mut s := new_screen(3, 2)
+	s.feed('aaa\r\nbbb\r\nccc')
+	assert s.history.len == 4
+	s.scroll_up(4)
+	assert s.render().contains('aaa')
+	s.scroll_down(1)
+	assert s.render().contains('bbb')
+}
+
+fn test_screen_save_restore_cursor() {
+	mut s := new_screen(5, 3)
+	s.feed('\x1b[2;2H\x1b[sXY\x1b[3;4H\x1b[uZ')
+	assert s.cells[1 * 5 + 1].ch == 'Z'
+}
+
+fn test_screen_osc_title_and_private_mode() {
+	mut s := new_screen(4, 1)
+	s.feed('\x1b]0;hello\x07\x1b[?25l')
+	assert s.title == 'hello'
+	assert !s.cursor_visible
+	s.feed('\x1b[?25h')
+	assert s.cursor_visible
+}
+
+fn test_screen_insert_and_delete_lines() {
+	mut s := new_screen(3, 3)
+	s.feed('\x1b[1;1Haa\x1b[2;1Hbb\x1b[3;1Hcc')
+	s.feed('\x1b[2;1H\x1b[L')
+	assert s.cells[1 * 3].ch == ' '
+	assert s.cells[2 * 3].ch == 'b'
+	s.feed('\x1b[2;1H\x1b[M')
+	assert s.cells[1 * 3].ch == 'b'
+}
+
+fn test_screen_scroll_region() {
+	mut s := new_screen(3, 3)
+	s.feed('\x1b[2;3r')
+	s.feed('\x1b[2;1HA\r\nB\r\nC\r\nD')
+	assert s.cells[0].ch == ' '
+	assert s.cells[1 * 3].ch == 'C'
+	assert s.cells[2 * 3].ch == 'D'
+}
+
+fn test_screen_dump_and_restore() {
+	mut s := new_screen(3, 2)
+	s.feed('abc\r\ndef')
+	s.feed('ghi\r\n')
+	snapshot := s.dump()
+	mut restored := restore_screen(snapshot)
+	assert restored.render() == s.render()
+	assert restored.history.len == s.history.len
 }

@@ -67,7 +67,15 @@ pub fn (mut p Pty) read_available() string {
 	}
 	mut buf := []u8{len: 8192}
 	n := C.read(p.fd, unsafe { &buf[0] }, buf.len)
-	if n <= 0 {
+	if n < 0 {
+		// EAGAIN: no output right now, the child is still alive.
+		return ''
+	}
+	if n == 0 {
+		// EOF: the child closed its end of the terminal.
+		C.close(p.fd)
+		p.fd = -1
+		p.running = false
 		return ''
 	}
 	return buf[..n].bytestr()

@@ -10,13 +10,44 @@ pub fn (mut s Screen) feed(data string) {
 	}
 }
 
+fn (mut s Screen) finish_osc() {
+	body := s.osc_buf
+	s.osc_buf = ''
+	if body.len < 2 || body[1] != `;` {
+		return
+	}
+	code := body[..1]
+	if code == '0' || code == '1' || code == '2' {
+		s.title = body[2..]
+	}
+}
+
 fn (mut s Screen) feed_byte(ch u8) {
 	if s.state == 1 {
-		if ch == `[` {
-			s.state = 2
-			s.params = ''
-		} else {
-			s.state = 0
+		match ch {
+			`[` {
+				s.state = 2
+				s.params = ''
+			}
+			`]` {
+				s.state = 3
+				s.osc_buf = ''
+			}
+			`7` {
+				s.save_cursor()
+				s.state = 0
+			}
+			`8` {
+				s.restore_cursor()
+				s.state = 0
+			}
+			`M` {
+				s.reverse_index()
+				s.state = 0
+			}
+			else {
+				s.state = 0
+			}
 		}
 		return
 	}
@@ -26,6 +57,27 @@ fn (mut s Screen) feed_byte(ch u8) {
 			s.state = 0
 		} else {
 			s.params += ch.ascii_str()
+		}
+		return
+	}
+	if s.state == 3 {
+		if ch == 7 {
+			s.finish_osc()
+			s.state = 0
+		} else if ch == 0x1b {
+			s.state = 4
+		} else {
+			s.osc_buf += ch.ascii_str()
+		}
+		return
+	}
+	if s.state == 4 {
+		if ch == `\\` {
+			s.finish_osc()
+			s.state = 0
+		} else {
+			s.osc_buf += '\x1b' + ch.ascii_str()
+			s.state = 3
 		}
 		return
 	}
@@ -92,26 +144,44 @@ fn step(n int) int {
 }
 
 fn (mut s Screen) dispatch_csi(final u8) {
-	raw := if s.params.starts_with('?') { s.params[1..] } else { s.params }
+	private := s.params.starts_with('?')
+	raw := if private || s.params.starts_with('>') { s.params[1..] } else { s.params }
 	nums := csi_ints(raw)
 	first := if nums.len > 0 { nums[0] } else { 0 }
 	match final {
 		`A` {
 			s.move_cursor(0, -step(first))
 		}
-		`B` {
+		`B`, `e` {
 			s.move_cursor(0, step(first))
 		}
-		`C` {
+		`C`, `a` {
 			s.move_cursor(step(first), 0)
 		}
 		`D` {
 			s.move_cursor(-step(first), 0)
 		}
+		`E` {
+			s.move_cursor(0, step(first))
+			s.carriage_return()
+		}
+		`F` {
+			s.move_cursor(0, -step(first))
+			s.carriage_return()
+		}
+		`G` {
+			s.set_column(first)
+		}
 		`H`, `f` {
 			row := if nums.len > 0 { nums[0] } else { 1 }
 			col := if nums.len > 1 { nums[1] } else { 1 }
 			s.set_cursor(row, col)
+		}
+		`I` {
+			s.cx += step(first) * 8
+			if s.cx >= s.cols {
+				s.cx = s.cols - 1
+			}
 		}
 		`J` {
 			s.erase_display(first)
@@ -119,8 +189,61 @@ fn (mut s Screen) dispatch_csi(final u8) {
 		`K` {
 			s.erase_line(first)
 		}
+		`L` {
+			s.insert_lines(first)
+		}
+		`M` {
+			s.delete_lines(first)
+		}
+		`P` {
+			s.delete_chars(first)
+		}
+		`S` {
+			s.scroll_up_lines(first)
+		}
+		`T` {
+			s.scroll_down_lines(first)
+		}
+		`X` {
+			s.erase_chars(first)
+		}
+		`@` {
+			s.insert_chars(first)
+		}
+		`d` {
+			s.set_row(first)
+		}
+		`h`, `l` {
+			if private {
+				s.set_private_mode(first, final == `h`)
+			}
+		}
 		`m` {
 			s.set_sgr(raw, nums)
+		}
+		`r` {
+			if !private {
+				if nums.len > 1 {
+					s.set_scroll_region(first, nums[1])
+				} else {
+					s.set_scroll_region(0, 0)
+				}
+			}
+		}
+		`s` {
+			s.save_cursor()
+		}
+		`u` {
+			s.restore_cursor()
+		}
+		else {}
+	}
+}
+
+fn (mut s Screen) set_private_mode(mode int, enabled bool) {
+	match mode {
+		25 {
+			s.cursor_visible = enabled
 		}
 		else {}
 	}
@@ -171,8 +294,16 @@ fn (mut s Screen) set_sgr(raw string, nums []int) {
 				s.bg = '${n - 60}'
 			}
 			38, 48 {
-				if i + 4 < nums.len && nums[i + 1] == 2 {
-					param := '${nums[i + 1]};${nums[i + 2]};${nums[i + 3]};${nums[i + 4]}'
+				if i + 2 < nums.len && nums[i + 1] == 5 {
+					param := '${n};5;${nums[i + 2]}'
+					if n == 38 {
+						s.fg = param
+					} else {
+						s.bg = param
+					}
+					i += 2
+				} else if i + 4 < nums.len && nums[i + 1] == 2 {
+					param := '${n};2;${nums[i + 2]};${nums[i + 3]};${nums[i + 4]}'
 					if n == 38 {
 						s.fg = param
 					} else {

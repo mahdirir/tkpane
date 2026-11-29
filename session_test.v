@@ -23,11 +23,11 @@ fn test_focus_cycles() {
 	mut s := new_session(20, 5)
 	s.split(split_vertical)
 	s.split(split_horizontal)
-	assert s.active == 2
+	assert s.active == 1
 	s.focus_next()
-	assert s.active == 0
-	s.focus_prev()
 	assert s.active == 2
+	s.focus_prev()
+	assert s.active == 1
 }
 
 fn test_close_removes_pane_and_split() {
@@ -67,6 +67,40 @@ fn test_active_pane_is_selected() {
 	assert s.active_pane().id == 2
 	s.focus_prev()
 	assert s.active_pane().id == 1
+}
+
+fn test_split_focused_pane() {
+	mut s := new_session(40, 10)
+	s.split(split_vertical)
+	s.split(split_horizontal)
+	assert s.active == 1
+	assert s.split(split_vertical)
+	assert s.panes.len == 4
+	assert s.active == 1
+	rects := s.rects(layout.Rect{ x: 0, y: 0, width: 40, height: 12 })
+	assert rects.len == 4
+}
+
+fn test_split_fraction_changes_layout() {
+	mut s := new_session(20, 5)
+	s.split(split_vertical)
+	assert s.set_fraction(0, 0.25)
+	assert s.fraction(0) == 0.25
+	assert s.rects(layout.Rect{ x: 0, y: 0, width: 40, height: 12 })[0].width == 10
+	assert s.set_fraction(0, 4.0)
+	assert s.fraction(0) == 0.95
+}
+
+fn test_session_snapshot_roundtrip() {
+	mut s := new_session(20, 5)
+	s.split(split_vertical)
+	s.panes[1].title = 'shell'
+	s.set_fraction(0, 0.3)
+	mut restored := restore_session(s.snapshot())
+	assert restored.panes.len == 2
+	assert restored.panes[1].title == 'shell'
+	assert restored.fraction(0) == 0.3
+	assert restored.splits == s.splits
 }
 
 fn test_key_action() {
