@@ -41,7 +41,8 @@ v -silent test .
 
 Platform-specific PTY tests run only on their own OS. A scripted end-to-end
 check for Linux is in `run_wsl_test.sh`; it launches the app under `script`,
-runs a command in two panes and checks the captured output.
+runs a command, splits a pane and checks command output, split visibility and
+a clean quit.
 
 ## How it works
 

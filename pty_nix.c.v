@@ -15,7 +15,7 @@ pub struct C.winsize {
 }
 
 fn C.forkpty(master &int, name voidptr, termp voidptr, winp &C.winsize) int
-fn C.execl(path &char, arg0 &char, arg1 voidptr) int
+fn C.execvp(path &char, argv &&char) int
 fn C._exit(status int)
 fn C.fcntl(fd int, cmd int, arg int) int
 fn C.read(fd int, buf voidptr, count int) int
@@ -41,7 +41,16 @@ pub fn (mut p Pty) start(command string, cols int, rows int) ! {
 	}
 	if pid == 0 {
 		cmd := if command == '' { '/bin/sh' } else { command }
-		C.execl(cmd.str, cmd.str, unsafe { nil })
+		// A multiplexer pane always wants an interactive shell. Without -i,
+		// dash reads stdin non-interactively and never processes typed lines
+		// when the parent terminal is in raw mode.
+		if cmd == 'sh' || cmd == '/bin/sh' {
+			args := [cmd.str, c'-i', unsafe { nil }]
+			C.execvp(cmd.str, &args[0])
+		} else {
+			args := [cmd.str, unsafe { nil }]
+			C.execvp(cmd.str, &args[0])
+		}
 		C._exit(127)
 	}
 	flags := C.fcntl(master, c_f_getfl, 0)

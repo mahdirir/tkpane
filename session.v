@@ -11,7 +11,7 @@ pub struct Pane {
 pub mut:
 	id      int
 	title   string = 'pane'
-	command string = 'sh'
+	command string
 	screen  Screen
 	pty     Pty
 	cols    int

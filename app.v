@@ -77,10 +77,30 @@ fn (mut app App) rename_active() {
 	app.rename_buf = ''
 }
 
+// printable_bytes recovers printable input from a multi-byte key event and
+// turns embedded line breaks into Enter. termkit can deliver a whole typed
+// line as one KeyMsg whose utf8 mixes text with a trailing newline; in that
+// case KeyMsg.text() deliberately returns '', so the bytes must be taken from
+// utf8 directly. Escape-bearing events (named keys) are left to the caller.
+fn printable_bytes(raw string) string {
+	if raw == '' || raw.contains('\x1b') {
+		return ''
+	}
+	mut out := ''
+	for b in raw.bytes() {
+		if b == 10 || b == 13 {
+			out += '\n'
+		} else if b >= 0x20 && b != 0x7f {
+			out += b.ascii_str()
+		}
+	}
+	return out
+}
+
 fn key_bytes(msg termkit.KeyMsg) string {
 	match msg.key {
 		termkit.key_enter {
-			return '\r'
+			return '\n'
 		}
 		termkit.key_tab {
 			return '\t'
@@ -107,6 +127,10 @@ fn key_bytes(msg termkit.KeyMsg) string {
 	}
 	if msg.is_alt() && msg.key.len == 1 {
 		return '\x1b' + msg.key
+	}
+	text := printable_bytes(msg.utf8)
+	if text != '' {
+		return text
 	}
 	return msg.text()
 }
@@ -208,6 +232,11 @@ pub fn (mut app App) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 		termkit.KeyMsg {
 			if cmd := app.handle_key(msg) {
 				return app, cmd
+			}
+		}
+		termkit.PasteMsg {
+			if app.session.panes.len > 0 {
+				app.session.panes[app.session.active].pty.write(msg.text)
 			}
 		}
 		else {}
