@@ -55,6 +55,32 @@ fn test_validation_clamps_values() {
 	assert out.behavior.status_format == '{status}'
 }
 
+fn test_check_detects_conflicts() {
+	mut cfg := Config{}
+	cfg.keys.quit = 'ctrl+q'
+	cfg.bindings = {
+		'ctrl+q': 'split_v'
+	}
+	issues := check(cfg)
+	assert issues.len == 1
+	assert issues[0].contains('ctrl+q')
+}
+
+fn test_check_accepts_defaults() {
+	assert check(Config{}).len == 0
+}
+
+fn test_describe_lists_bindings() {
+	mut cfg := Config{}
+	cfg.bindings = {
+		'ctrl+t': 'split_v'
+	}
+	text := describe(cfg)
+	assert text.contains('bind ctrl+q -> quit')
+	assert text.contains('bind ctrl+t -> split_v')
+	assert text.contains('poll_ms: 60')
+}
+
 fn test_path_override() {
 	old := os.getenv('TKPANE_CONFIG')
 	defer {

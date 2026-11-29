@@ -110,6 +110,9 @@ fn builtin_bindings(cfg config.Config) map[string]string {
 	if cfg.keys.scroll_home != '' {
 		m[cfg.keys.scroll_home] = 'scroll_home'
 	}
+	if cfg.keys.reload != '' {
+		m[cfg.keys.reload] = 'reload'
+	}
 	for key, action in cfg.bindings {
 		m[key] = action
 	}
@@ -129,6 +132,7 @@ fn builtin_actions() map[string]ActionFn {
 	m['scroll_up'] = scroll_up_action
 	m['scroll_down'] = scroll_down_action
 	m['scroll_home'] = scroll_home_action
+	m['reload'] = reload_action
 	return m
 }
 
@@ -196,6 +200,19 @@ fn scroll_home_action(mut model App) ?termkit.Cmd {
 		model.session.panes[model.session.active].screen.reset_scroll()
 		model.status = 'live'
 	}
+	return none
+}
+
+fn reload_action(mut model App) ?termkit.Cmd {
+	cfg := config.load()
+	model.cfg = cfg
+	model.bindings = builtin_bindings(cfg)
+	model.poll_ms = cfg.behavior.poll_ms
+	model.session.default_fraction = cfg.behavior.split_fraction
+	for i in 0 .. model.session.panes.len {
+		model.session.panes[i].screen.max_history = cfg.behavior.scrollback_lines
+	}
+	model.status = 'config reloaded'
 	return none
 }
 

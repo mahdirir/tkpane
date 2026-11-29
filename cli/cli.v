@@ -15,7 +15,7 @@ fn usage() {
 	println('usage: tkpane [new-session | attach-session | list-sessions |')
 	println('              capture-pane [-p] [pane] | split-window [-h|-v] [pane] |')
 	println('              kill-pane [pane] | send-keys <text> |')
-	println('              config [init|path|show]]')
+	println('              config [init|path|show|check]]')
 }
 
 fn strip_ansi(text string) string {
@@ -176,13 +176,18 @@ pub fn handle() bool {
 				'path' {
 					println(config.path())
 				}
+				'check' {
+					issues := config.check(config.load())
+					if issues.len == 0 {
+						println('config OK')
+					} else {
+						for issue in issues {
+							println('issue: ${issue}')
+						}
+					}
+				}
 				else {
-					cfg := config.load()
-					println('config: ${config.path()}')
-					println('shell: ${cfg.behavior.shell}')
-					println('poll_ms: ${cfg.behavior.poll_ms}')
-					println('scrollback_lines: ${cfg.behavior.scrollback_lines}')
-					println('bindings: ${cfg.bindings.len}')
+					println(config.describe(config.load()))
 				}
 			}
 		}

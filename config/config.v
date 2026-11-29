@@ -18,6 +18,8 @@ pub mut:
 	scroll_up        string = 'pgup'
 	scroll_down      string = 'pgdown'
 	scroll_home      string = 'home'
+	// Unbound by default; bind it in [keys] or [bindings] to reload the file.
+	reload string
 }
 
 // Theme controls pane borders and the status bar. Values are SGR parameter
@@ -70,6 +72,103 @@ pub fn load() Config {
 	text := os.read_file(p) or { return Config{} }
 	cfg := toml.decode[Config](text) or { return Config{} }
 	return cfg.validated()
+}
+
+// check returns human-readable problems without changing anything.
+pub fn check(cfg Config) []string {
+	mut issues := []string{}
+	if cfg.behavior.poll_ms < 10 {
+		issues << 'behavior.poll_ms must be at least 10'
+	}
+	if cfg.behavior.scrollback_lines < 0 {
+		issues << 'behavior.scrollback_lines cannot be negative'
+	}
+	if cfg.behavior.split_fraction < 0.05 || cfg.behavior.split_fraction > 0.95 {
+		issues << 'behavior.split_fraction must be between 0.05 and 0.95'
+	}
+	if cfg.behavior.status_format == '' {
+		issues << 'behavior.status_format is empty; {status} will be used'
+	}
+	mut seen := map[string]string{}
+	add := fn (mut target map[string]string, key string, action string, mut issues []string) {
+		if key == '' || action == '' {
+			return
+		}
+		if existing := target[key] {
+			if existing != action {
+				issues << 'key ${key} is bound to both ${existing} and ${action}'
+			}
+		}
+		target[key] = action
+	}
+	add(mut seen, cfg.keys.split_vertical, 'split_v', mut issues)
+	add(mut seen, cfg.keys.split_horizontal, 'split_h', mut issues)
+	add(mut seen, cfg.keys.focus_next, 'focus_next', mut issues)
+	add(mut seen, cfg.keys.focus_prev, 'focus_prev', mut issues)
+	add(mut seen, cfg.keys.close_pane, 'close', mut issues)
+	add(mut seen, cfg.keys.rename, 'rename', mut issues)
+	add(mut seen, cfg.keys.detach, 'detach', mut issues)
+	add(mut seen, cfg.keys.quit, 'quit', mut issues)
+	add(mut seen, cfg.keys.scroll_up, 'scroll_up', mut issues)
+	add(mut seen, cfg.keys.scroll_down, 'scroll_down', mut issues)
+	add(mut seen, cfg.keys.scroll_home, 'scroll_home', mut issues)
+	add(mut seen, cfg.keys.reload, 'reload', mut issues)
+	for key, action in cfg.bindings {
+		if action == '' {
+			issues << 'binding ${key} has an empty action'
+		}
+		add(mut seen, key, action, mut issues)
+	}
+	return issues
+}
+
+// describe renders the effective configuration for `config show`.
+pub fn describe(cfg Config) string {
+	mut lines := [
+		'config: ${path()}'
+		'shell: ${cfg.behavior.shell}'
+		'poll_ms: ${cfg.behavior.poll_ms}'
+		'scrollback_lines: ${cfg.behavior.scrollback_lines}'
+		'alt_screen: ${cfg.behavior.alt_screen}'
+		'mouse: ${cfg.behavior.mouse}'
+		'split_fraction: ${cfg.behavior.split_fraction}'
+		'status_format: ${cfg.behavior.status_format}'
+		'focused_border: ${cfg.theme.focused_border}'
+		'unfocused_border: ${cfg.theme.unfocused_border}'
+		'status_fg: ${cfg.theme.status_fg}'
+		'status_bg: ${cfg.theme.status_bg}',
+	]
+	mut keys := cfg.bindings.clone()
+	for key, action in key_actions(cfg) {
+		keys[key] = action
+	}
+	mut names := keys.keys()
+	names.sort()
+	for name in names {
+		if name != '' {
+			lines << 'bind ${name} -> ${keys[name]}'
+		}
+	}
+	return lines.join('\n')
+}
+
+fn key_actions(cfg Config) map[string]string {
+	mut out := map[string]string{}
+	out[cfg.keys.split_vertical] = 'split_v'
+	out[cfg.keys.split_horizontal] = 'split_h'
+	out[cfg.keys.focus_next] = 'focus_next'
+	out[cfg.keys.focus_prev] = 'focus_prev'
+	out[cfg.keys.close_pane] = 'close'
+	out[cfg.keys.rename] = 'rename'
+	out[cfg.keys.detach] = 'detach'
+	out[cfg.keys.quit] = 'quit'
+	out[cfg.keys.scroll_up] = 'scroll_up'
+	out[cfg.keys.scroll_down] = 'scroll_down'
+	out[cfg.keys.scroll_home] = 'scroll_home'
+	if cfg.keys.reload != '' {
+		out[cfg.keys.reload] = 'reload'
+	}
+	return out
 }
 
 // save writes a config document to the active path.
@@ -134,6 +233,7 @@ pub fn example() string {
 		'scroll_up = "pgup"'
 		'scroll_down = "pgdown"'
 		'scroll_home = "home"'
+		'reload = ""'
 		''
 		'[theme]'
 		'focused_border = "36"'

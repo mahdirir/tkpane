@@ -40,6 +40,7 @@ quit = "ctrl+q"
 scroll_up = "pgup"
 scroll_down = "pgdown"
 scroll_home = "home"
+reload = ""                # optional; re-read config.toml at runtime
 
 [theme]
 focused_border = "36"      # SGR parameters, e.g. "1;31"
@@ -78,7 +79,12 @@ model.bind_key('ctrl+g', 'my_action')
 ```
 
 Built-in names: `split_v`, `split_h`, `focus_next`, `focus_prev`, `close`,
-`rename`, `detach`, `quit`, `scroll_up`, `scroll_down`, `scroll_home`.
+`rename`, `detach`, `quit`, `scroll_up`, `scroll_down`, `scroll_home`,
+`reload`. The reload action re-reads bindings, theme, shell, scrollback and
+status format immediately; `behavior.poll_ms` takes effect on next launch.
+
+`tkpane config check` reports invalid values and conflicting key bindings;
+`tkpane config show` prints the effective settings and bindings.
 
 ## Status and limits
 
@@ -131,6 +137,8 @@ tkpane send-keys 'echo hello'
 tkpane attach-session
 tkpane kill-pane 1
 tkpane config init
+tkpane config check
+tkpane config show
 ```
 
 ## Tests

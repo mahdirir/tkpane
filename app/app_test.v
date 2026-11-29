@@ -1,6 +1,7 @@
 module app
 
 import termkit
+import os
 import tkpane.config
 
 fn test_new_app_has_one_pane() {
@@ -135,6 +136,29 @@ fn test_status_format_uses_config() {
 	mut cfg := config.Config{}
 	cfg.behavior.status_format = '[{pane}/{panes}] {status}'
 	assert format_status(cfg, 'ready', 1, 2) == '[1/2] ready'
+}
+
+fn test_reload_action_reads_config() {
+	old := os.getenv('TKPANE_CONFIG')
+	target := os.join_path(os.vtmp_dir(), 'tkpane-reload-test.toml')
+	os.write_file(target, '[behavior]\nstatus_format = "reloaded:{status}"\nscrollback_lines = 12\n') or {
+		assert false, err.msg()
+		return
+	}
+	defer {
+		if old == '' {
+			os.unsetenv('TKPANE_CONFIG')
+		} else {
+			os.setenv('TKPANE_CONFIG', old, true)
+		}
+	}
+	os.setenv('TKPANE_CONFIG', target, true)
+	mut model := new_app(40, 10)
+	model.bind_key('ctrl+g', 'reload')
+	model.update(termkit.KeyMsg{ key: 'g', modifiers: .ctrl })
+	assert model.status == 'config reloaded'
+	assert model.cfg.behavior.status_format == 'reloaded:{status}'
+	assert model.session.panes[0].screen.max_history == 12
 }
 
 fn test_shell_from_config() {
