@@ -16,19 +16,35 @@ fn poll_msg(at i64) termkit.Msg {
 // Remote is a termkit model that mirrors a live server session.
 pub struct Remote {
 pub mut:
-	address string
-	text    string
-	status  string
-	cols    int = 80
-	rows    int = 24
+	address   string
+	text      string
+	status    string
+	cols      int = 80
+	rows      int = 24
+	clients   int
+	client_id string
 }
 
 pub fn new_remote(address string) Remote {
 	return Remote{ address: address }
 }
 
+// new_remote_with_id lets a package use a stable identity across remotes.
+pub fn new_remote_with_id(address string, id string) Remote {
+	return Remote{ address: address, client_id: id }
+}
+
+// client_count reports the last count returned by the daemon.
+pub fn (m Remote) client_count() int {
+	return m.clients
+}
+
 fn call(m Remote, req proto.Request) proto.Response {
-	return proto.call(m.address, req) or { proto.Response{ ok: false, text: err.msg() } }
+	mut prepared := req
+	if prepared.client_id == '' {
+		prepared.client_id = m.client_id
+	}
+	return proto.call(m.address, prepared) or { proto.Response{ ok: false, text: err.msg() } }
 }
 
 pub fn (mut m Remote) init() termkit.Cmd {
@@ -73,9 +89,14 @@ pub fn (m Remote) view() string {
 
 fn (mut m Remote) refresh() {
 	resp := call(m, proto.Request{ cmd: 'view' })
+	m.clients = resp.clients
 	if resp.ok {
 		m.text = fit(resp.text, m.cols, m.rows)
-		m.status = ''
+		if resp.notice == 'input' && resp.notice_text != '' {
+			m.status = 'other client typed: ${resp.notice_text}'
+		} else {
+			m.status = ''
+		}
 	} else {
 		m.status = resp.text
 		m.text = fit('attach failed: ${m.status}\n', m.cols, m.rows)

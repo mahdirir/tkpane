@@ -61,6 +61,7 @@ status_bg = ""
 shell = ""                 # empty: backend default (sh -i / cmd.exe)
 poll_ms = 60
 scrollback_lines = 2000
+search_regex = false       # treat search text as a regular expression
 alt_screen = true
 mouse = true
 split_fraction = 0.5
@@ -108,14 +109,21 @@ search, pane zoom, layout presets, prefix chords, renaming, OSC titles and
 clipboard, wide CJK/emoji glyphs, mouse wheel scrolling, live command output
 and a configurable status bar all work.
 
-A live daemon (`tkpane server`) owns the PTYs and exposes a JSON-line TCP
-control protocol; `tkpane attach-session` connects to it and mirrors the
-session, so live shell processes survive detach/attach. Without a daemon the
+A live daemon (`tkpane server`) owns the PTYs and exposes a token-authenticated
+JSON-line TCP control protocol; `tkpane attach-session` connects to it and
+mirrors the session, so live shell processes survive detach/attach. Multiple
+clients stay synchronized, including newly typed input. Without a daemon the
 CLI falls back to file-based save/restore, which starts fresh shells.
 
-Limits: the control protocol is a small tkpane-specific JSON subset, not the
-full tmux protocol. Scrollback is capped per pane by
-`behavior.scrollback_lines` (2000 by default).
+A tmux-shaped compatibility layer accepts standard command names
+(`tkpane tmux ls`, `send-keys`, `capture-pane`, ...) and a control mode
+(`tkpane tmux -CC`) that emits `%begin`/`%end` blocks with `%output`,
+`%layout-change` and `%pane-info`.
+
+Limits: the wire protocol is a small tkpane-specific JSON subset, not the full
+tmux protocol; control-mode layout is synthesized. Scrollback is capped per
+pane by `behavior.scrollback_lines` (2000 by default). Changing `poll_ms`
+takes effect on next launch.
 
 ## Keys
 
@@ -164,6 +172,8 @@ tkpane config init
 tkpane config check
 tkpane config show
 tkpane server                 # run the live control server
+tkpane tmux ls                # tmux-style command names
+tkpane tmux -CC               # tmux-style control mode
 ```
 
 With a server running, `list-sessions`, `capture-pane`, `send-keys`,
@@ -183,9 +193,11 @@ v test app
 v test proto
 v test server
 v test client
+v test tmux
 v test tty
 ```
 
 Platform-specific PTY tests run only on their own OS. `run_wsl_test.sh` is the
 scripted Linux end-to-end check: it launches the app under `script`, runs a
-command in two panes, and checks both outputs and a clean quit.
+command in two panes, and checks both outputs and a clean quit. On Windows,
+`scripts/daemon_e2e.ps1` exercises the live control server end to end.

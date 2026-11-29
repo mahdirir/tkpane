@@ -3,6 +3,7 @@ module app
 import termkit
 import termkit.layout
 import time
+import regex
 import tkpane.config
 import tkpane.persist
 import tkpane.session
@@ -34,6 +35,7 @@ pub mut:
 	renaming       bool
 	rename_buf     string
 	drag_split     int = -1
+	drag_preset    bool
 	poll_ms        int = 60
 	zoomed         bool
 	searching      bool
@@ -271,6 +273,9 @@ fn reload_action(mut model App) ?termkit.Cmd {
 	cfg := config.load()
 	model.cfg = cfg
 	model.bindings = builtin_bindings(cfg)
+	// termkit's every() timers cannot be cancelled or replaced, so the new
+	// poll_ms is applied only on the next launch; the running timer keeps its
+	// original interval.
 	model.poll_ms = cfg.behavior.poll_ms
 	model.session.default_fraction = cfg.behavior.split_fraction
 	for i in 0 .. model.session.panes.len {
@@ -421,16 +426,42 @@ fn key_bytes(msg termkit.KeyMsg) string {
 	return msg.text()
 }
 
+// compile_search_regex compiles a scrollback query. The regex module is
+// case-insensitive here to match the literal search's long-standing behaviour.
+// A malformed pattern returns none so callers can fall back to a literal search
+// instead of blocking typing mid-query.
+fn compile_search_regex(pattern string) ?regex.RE {
+	mut re := regex.regex_opt(pattern) or { return none }
+	re.flag |= regex.f_ci
+	return re
+}
+
+// search_line_matches checks one line against the active query. When use_regex
+// is true, compiled holds the query; otherwise pattern is matched literally.
+fn search_line_matches(line string, pattern string, compiled regex.RE, use_regex bool) bool {
+	if use_regex {
+		return compiled.matches_string(line)
+	}
+	return line.to_lower().contains(pattern.to_lower())
+}
+
 fn (mut model App) run_search(reset bool) {
 	if model.session.panes.len == 0 {
 		return
 	}
 	mut scr := &model.session.panes[model.session.active].screen
-	needle := model.search_buf.to_lower()
+	mut compiled := regex.RE{}
+	mut use_regex := false
+	if model.cfg.behavior.search_regex && model.search_buf != '' {
+		if re := compile_search_regex(model.search_buf) {
+			compiled = re
+			use_regex = true
+		}
+	}
 	mut matches := []int{}
-	if needle != '' {
+	if model.search_buf != '' {
 		for i, line in scr.plain_lines() {
-			if line.to_lower().contains(needle) {
+			if search_line_matches(line, model.search_buf, compiled, use_regex) {
 				matches << i
 			}
 		}
@@ -575,18 +606,84 @@ fn (model App) border_at(x int, y int) int {
 	return -1
 }
 
+// preset_divider_at reports whether the pointer is on the divider between the
+// main pane and the rest in a preset layout. even_h/even_v have no adjustable
+// divider and are intentionally excluded.
+fn (model App) preset_divider_at(x int, y int) bool {
+	if model.session.panes.len < 2 {
+		return false
+	}
+	mode := model.session.layout_mode
+	if mode != session.layout_main_h && mode != session.layout_main_v {
+		return false
+	}
+	area := model.area()
+	if mode == session.layout_main_h {
+		mut first_h := int(model.session.default_fraction * f32(area.height))
+		if first_h < 1 {
+			first_h = 1
+		}
+		b := area.y + first_h - 1
+		return x >= area.x && x < area.right() && y >= b - 1 && y <= b
+	}
+	mut first_w := int(model.session.default_fraction * f32(area.width))
+	if first_w < 1 {
+		first_w = 1
+	}
+	b := area.x + first_w - 1
+	return y >= area.y && y < area.bottom() && x >= b - 1 && x <= b
+}
+
+// drag_preset_divider adjusts the first-pane fraction of a preset layout and
+// re-lays out the panes, matching the split-drag path.
+fn (mut model App) drag_preset_divider(x int, y int) {
+	area := model.area()
+	mut f := f32(0.5)
+	if model.session.layout_mode == session.layout_main_h && area.height > 0 {
+		f = f32(y - area.y + 1) / f32(area.height)
+	} else if model.session.layout_mode == session.layout_main_v && area.width > 0 {
+		f = f32(x - area.x + 1) / f32(area.width)
+	} else {
+		return
+	}
+	if f < 0.05 {
+		f = 0.05
+	}
+	if f > 0.95 {
+		f = 0.95
+	}
+	model.session.default_fraction = f
+	model.session.layout(area)
+	for i in 0 .. model.session.panes.len {
+		model.session.panes[i].pty.resize(model.session.panes[i].cols, model.session.panes[i].rows)
+	}
+}
+
 fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 	match msg.action {
 		.down {
 			if msg.button == .left {
-				model.drag_split = model.border_at(msg.x, msg.y)
-				if model.drag_split >= 0 {
-					model.status = 'resizing split ${model.drag_split + 1}'
+				model.drag_preset = model.preset_divider_at(msg.x, msg.y)
+				if model.drag_preset {
+					model.drag_split = -1
+					model.status = 'resizing layout divider'
+				} else {
+					model.drag_split = model.border_at(msg.x, msg.y)
+					if model.drag_split >= 0 {
+						model.status = 'resizing split ${model.drag_split + 1}'
+					}
 				}
 			}
 		}
 		.drag {
-			if model.drag_split < 0 || msg.button != .left {
+			if msg.button != .left {
+				return
+			}
+			if model.drag_preset {
+				model.drag_preset_divider(msg.x, msg.y)
+				return
+			}
+			if model.drag_split < 0 {
 				return
 			}
 			area := model.area()
@@ -605,10 +702,11 @@ fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 			}
 		}
 		.up {
-			if model.drag_split >= 0 {
+			if model.drag_split >= 0 || model.drag_preset {
 				model.status = 'resized'
 			}
 			model.drag_split = -1
+			model.drag_preset = false
 		}
 		.scroll {
 			if model.session.panes.len == 0 {

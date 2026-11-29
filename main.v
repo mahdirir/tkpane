@@ -5,8 +5,12 @@ import tkpane.app
 import tkpane.cli
 import tkpane.config
 import tkpane.persist
+import tkpane.tmux
 
 fn main() {
+	if tmux.handle() {
+		return
+	}
 	if cli.handle() {
 		return
 	}

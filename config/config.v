@@ -44,13 +44,16 @@ pub mut:
 pub struct Behavior {
 pub mut:
 	shell            string
-	poll_ms          int    = 60
-	scrollback_lines int    = 2000
-	alt_screen       bool   = true
-	mouse            bool   = true
-	split_fraction   f32    = 0.5
-	status_format    string = '{status}'
-	daemon_port      int    = 7331
+	poll_ms          int = 60
+	scrollback_lines int = 2000
+	// Interpret the scrollback search query as a regex instead of a literal
+	// substring. Invalid patterns fall back to a literal search while typing.
+	search_regex   bool
+	alt_screen     bool   = true
+	mouse          bool   = true
+	split_fraction f32    = 0.5
+	status_format  string = '{status}'
+	daemon_port    int    = 7331
 }
 
 // Config is the whole configuration document. `bindings` adds or overrides
@@ -135,6 +138,14 @@ pub fn check(cfg Config) []string {
 		}
 		add(mut seen, key, action, mut issues)
 	}
+	for key, action in cfg.prefix_bindings {
+		if action == '' {
+			issues << 'prefix binding ${key} has an empty action'
+		}
+	}
+	if cfg.prefix_bindings.len > 0 && cfg.keys.prefix == '' {
+		issues << 'prefix_bindings are set but keys.prefix is empty; chords cannot be entered'
+	}
 	return issues
 }
 
@@ -145,6 +156,7 @@ pub fn describe(cfg Config) string {
 		'shell: ${cfg.behavior.shell}'
 		'poll_ms: ${cfg.behavior.poll_ms}'
 		'scrollback_lines: ${cfg.behavior.scrollback_lines}'
+		'search_regex: ${cfg.behavior.search_regex}'
 		'alt_screen: ${cfg.behavior.alt_screen}'
 		'mouse: ${cfg.behavior.mouse}'
 		'split_fraction: ${cfg.behavior.split_fraction}'
@@ -268,6 +280,8 @@ pub fn example() string {
 		'swap_next = "alt+n"'
 		'swap_prev = "alt+p"'
 		'prefix = ""'
+		'# Uncomment to enable tmux-style chords (prefix, then a prefix binding):'
+		'# prefix = "ctrl+a"'
 		''
 		'[theme]'
 		'focused_border = "36"'
@@ -277,8 +291,11 @@ pub fn example() string {
 		''
 		'[behavior]'
 		'shell = ""'
+		'# NOTE: poll_ms changes require a restart; termkit timers cannot be cancelled.'
 		'poll_ms = 60'
 		'scrollback_lines = 2000'
+		'# Interpret the scrollback search query as a regex (invalid patterns are literal).'
+		'search_regex = false'
 		'alt_screen = true'
 		'mouse = true'
 		'split_fraction = 0.5'
@@ -291,9 +308,10 @@ pub fn example() string {
 		'[bindings]'
 		'# "ctrl+t" = "split_v"'
 		''
-		'# Optional prefix chords: press the prefix key, then a bound key.'
+		'# Optional prefix chords: set keys.prefix above, then press prefix + key.'
 		'[prefix_bindings]'
-		'# "s" = "split_v"'
+		'# "s" = "split_v"    # e.g. ctrl+a, then s when prefix = "ctrl+a"'
+		'# "n" = "focus_next"'
 		'',
 	].join('\n')
 }

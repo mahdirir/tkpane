@@ -11,6 +11,8 @@ fn test_defaults() {
 	assert cfg.behavior.poll_ms == 60
 	assert cfg.behavior.scrollback_lines == 2000
 	assert cfg.behavior.mouse
+	assert !cfg.behavior.search_regex
+	assert cfg.keys.prefix == ''
 }
 
 fn test_decode_custom_config() {
@@ -113,4 +115,53 @@ fn test_init_file_writes_example() {
 	assert os.exists(target)
 	text := os.read_file(target) or { '' }
 	assert text.contains('[keys]') && text.contains('[behavior]')
+}
+
+fn test_decode_search_regex() {
+	lines := [
+		'[behavior]'
+		'poll_ms = 30'
+		'search_regex = true',
+	]
+	cfg := toml.decode[Config](lines.join('\n') + '\n') or {
+		assert false, err.msg()
+		return
+	}
+	assert cfg.behavior.search_regex
+	assert cfg.behavior.poll_ms == 30
+}
+
+fn test_example_documents_regex_and_prefix() {
+	text := example()
+	assert text.contains('search_regex = false')
+	assert text.contains('prefix = ""')
+	assert text.contains('# prefix = "ctrl+a"')
+	assert text.contains('# "s" = "split_v"')
+	assert text.contains('termkit timers cannot be cancelled')
+}
+
+fn test_describe_reports_search_regex() {
+	mut cfg := Config{}
+	cfg.behavior.search_regex = true
+	text := describe(cfg)
+	assert text.contains('search_regex: true')
+}
+
+fn test_check_validates_prefix_bindings() {
+	mut cfg := Config{}
+	cfg.keys.prefix = 'ctrl+a'
+	cfg.prefix_bindings = {
+		's': ''
+	}
+	issues := check(cfg)
+	assert issues.len == 1
+	assert issues[0].contains('prefix binding s')
+
+	mut no_prefix := Config{}
+	no_prefix.prefix_bindings = {
+		's': 'split_v'
+	}
+	issues2 := check(no_prefix)
+	assert issues2.len == 1
+	assert issues2[0].contains('keys.prefix is empty')
 }
