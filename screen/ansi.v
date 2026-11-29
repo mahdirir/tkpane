@@ -1,6 +1,7 @@
 module screen
 
 import termkit
+import encoding.base64
 
 // feed consumes a chunk of terminal output, including partial escape
 // sequences and partial UTF-8 characters split across chunks.
@@ -13,6 +14,10 @@ pub fn (mut s Screen) feed(data string) {
 fn (mut s Screen) finish_osc() {
 	body := s.osc_buf
 	s.osc_buf = ''
+	if body.starts_with('52;c;') {
+		s.clipboard = base64.decode_str(body[5..])
+		return
+	}
 	if body.len < 2 || body[1] != `;` {
 		return
 	}
@@ -221,6 +226,9 @@ fn (mut s Screen) dispatch_csi(final u8) {
 		`m` {
 			s.set_sgr(raw, nums)
 		}
+		`q` {
+			s.cursor_style = cursor_style_name(first)
+		}
 		`r` {
 			if !private {
 				if nums.len > 1 {
@@ -240,10 +248,31 @@ fn (mut s Screen) dispatch_csi(final u8) {
 	}
 }
 
+fn cursor_style_name(style int) string {
+	return match style {
+		0, 1 { 'block' }
+		2 { 'underline' }
+		3, 4 { 'bar' }
+		else { '' }
+	}
+}
+
 fn (mut s Screen) set_private_mode(mode int, enabled bool) {
 	match mode {
+		6 {
+			s.origin_mode = enabled
+		}
+		7 {
+			s.autowrap = enabled
+		}
+		12 {
+			s.attrs = if enabled { s.attrs | attr_blink } else { s.attrs & ~attr_blink }
+		}
 		25 {
 			s.cursor_visible = enabled
+		}
+		2004 {
+			s.bracketed_paste = enabled
 		}
 		else {}
 	}
@@ -263,17 +292,50 @@ fn (mut s Screen) set_sgr(raw string, nums []int) {
 			1 {
 				s.attrs |= termkit.attr_bold
 			}
+			2 {
+				s.attrs |= attr_faint
+			}
 			3 {
 				s.attrs |= termkit.attr_italic
 			}
 			4 {
 				s.attrs |= termkit.attr_underline
 			}
+			5, 6 {
+				s.attrs |= attr_blink
+			}
 			7 {
 				s.attrs |= termkit.attr_reverse
 			}
-			22, 23, 24, 27 {
-				s.attrs = 0
+			8 {
+				s.attrs |= attr_hidden
+			}
+			9 {
+				s.attrs |= attr_strike
+			}
+			21 {
+				s.attrs |= attr_strike
+			}
+			22 {
+				s.attrs &= u8(255 - termkit.attr_bold - attr_faint)
+			}
+			23 {
+				s.attrs &= u8(255 - termkit.attr_italic)
+			}
+			24 {
+				s.attrs &= u8(255 - termkit.attr_underline)
+			}
+			25 {
+				s.attrs &= u8(255 - attr_blink)
+			}
+			27 {
+				s.attrs &= u8(255 - termkit.attr_reverse)
+			}
+			28 {
+				s.attrs &= u8(255 - attr_hidden)
+			}
+			29 {
+				s.attrs &= u8(255 - attr_strike)
 			}
 			30...37 {
 				s.fg = '${n}'

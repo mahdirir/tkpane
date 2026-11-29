@@ -1,5 +1,7 @@
 module screen
 
+import termkit
+
 fn test_screen_put_and_render() {
 	mut s := new_screen(5, 2)
 	s.feed('abc')
@@ -63,9 +65,10 @@ fn test_screen_partial_escape_and_utf8() {
 	s.feed('\x1b[31;')
 	s.feed('42mX')
 	assert s.cells[2].ch == '你'
-	assert s.cells[3].ch == 'X'
-	assert s.cells[3].fg == '31'
-	assert s.cells[3].bg == '42'
+	assert s.cells[2].span == 2
+	assert s.cells[4].ch == 'X'
+	assert s.cells[4].fg == '31'
+	assert s.cells[4].bg == '42'
 }
 
 fn test_screen_truecolor_from_ansi() {
@@ -124,6 +127,46 @@ fn test_screen_scroll_region() {
 	assert s.cells[0].ch == ' '
 	assert s.cells[1 * 3].ch == 'C'
 	assert s.cells[2 * 3].ch == 'D'
+}
+
+fn test_wide_glyph_occupies_two_cells() {
+	mut s := new_screen(4, 1)
+	s.feed('你a')
+	assert s.cells[0].ch == '你'
+	assert s.cells[0].span == 2
+	assert s.cells[1].span == 0
+	assert s.cells[2].ch == 'a'
+	assert s.render().contains('你a')
+}
+
+fn test_osc52_clipboard() {
+	mut s := new_screen(2, 1)
+	s.feed('\x1b]52;c;aGVsbG8=\x07')
+	assert s.clipboard == 'hello'
+}
+
+fn test_cursor_style_and_private_modes() {
+	mut s := new_screen(4, 1)
+	s.feed('\x1b[?7l\x1b[?6h\x1b[?2004h\x1b[3 q')
+	assert !s.autowrap
+	assert s.origin_mode
+	assert s.bracketed_paste
+	assert s.cursor_style == 'bar'
+}
+
+fn test_extended_sgr_attributes() {
+	mut s := new_screen(2, 1)
+	s.feed('\x1b[1;2;5;9;38;5;42mX')
+	c := s.cells[0]
+	assert c.attrs & termkit.attr_bold != 0
+	assert c.attrs & attr_faint != 0
+	assert c.attrs & attr_blink != 0
+	assert c.attrs & attr_strike != 0
+	assert c.fg == '38;5;42'
+	assert s.render().contains('\x1b[9m')
+	s.feed('\x1b[22;25;29mY')
+	assert s.cells[1].attrs & attr_blink == 0
+	assert s.cells[1].attrs & attr_strike == 0
 }
 
 fn test_screen_dump_and_restore() {

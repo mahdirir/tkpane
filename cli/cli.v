@@ -1,21 +1,31 @@
 module cli
 
 import os
+import tkpane.client
 import tkpane.config
 import tkpane.persist
+import tkpane.proto
 import tkpane.screen
+import tkpane.server
 import tkpane.session
 
-// This is a small tmux-shaped CLI over the detached session file. It covers
-// the session/pane commands that can work without a live daemon; commands
-// that need a running server are reported as unsupported instead of faking
-// success.
+// tmux-shaped CLI. Commands talk to a live control server when one is running,
+// and fall back to the saved session file otherwise.
 
 fn usage() {
 	println('usage: tkpane [new-session | attach-session | list-sessions |')
 	println('              capture-pane [-p] [pane] | split-window [-h|-v] [pane] |')
-	println('              kill-pane [pane] | send-keys <text> |')
+	println('              kill-pane [pane] | send-keys <text> | server |')
 	println('              config [init|path|show|check]]')
+}
+
+fn address() string {
+	addr := server.read_address() or { return '' }
+	return '127.0.0.1:${addr.port}'
+}
+
+fn live() bool {
+	return server.alive()
 }
 
 fn strip_ansi(text string) string {
@@ -73,8 +83,8 @@ fn pane_index(args []string) int {
 	return -1
 }
 
-// handle_cli returns true when the command line was handled without starting
-// the interactive UI.
+// handle returns true when the command line was handled without starting the
+// local interactive UI.
 pub fn handle() bool {
 	args := os.args[1..]
 	if args.len == 0 {
@@ -86,6 +96,15 @@ pub fn handle() bool {
 			usage()
 		}
 		'new-session' {
+			if live() {
+				resp := proto.call(address(), proto.Request{ cmd: 'kill' }) or {
+					// The server exits immediately after acknowledging.
+					println('stopped')
+					return true
+				}
+				println(resp.text)
+				return true
+			}
 			persist.remove()
 			persist.clear_pending_input()
 			mut fresh := session.new_session(80, 24)
@@ -95,35 +114,64 @@ pub fn handle() bool {
 			}
 			println('new session')
 		}
+		'server' {
+			cfg := config.load()
+			saved := persist.load()
+			server.serve(cfg, saved) or {
+				println(err.msg())
+				return true
+			}
+		}
 		'attach-session', 'attach', 'a' {
-			// The interactive path loads the saved session automatically.
+			if live() {
+				client.run(address())
+				return true
+			}
+			// No live server: the interactive path loads the saved session.
 			return false
 		}
 		'list-sessions', 'ls' {
-			if saved := persist.load() {
+			if live() {
+				resp := proto.call(address(), proto.Request{ cmd: 'list' }) or {
+					println(err.msg())
+					return true
+				}
+				println('tkpane: ${resp.panes} panes (attached): ${resp.text}')
+			} else if saved := persist.load() {
 				println('tkpane: ${saved.panes.len} panes (detached)')
 			} else {
 				println('no sessions')
 			}
 		}
 		'capture-pane', 'capture' {
+			index := pane_index(args[1..])
+			if live() {
+				resp := proto.call(address(), proto.Request{ cmd: 'capture', pane: index }) or {
+					println(err.msg())
+					return true
+				}
+				print(if '-p' in args { strip_ansi(resp.text) } else { resp.text })
+				return true
+			}
 			saved := persist.load() or {
 				println('no sessions')
 				return true
 			}
-			mut index := pane_index(args[1..])
-			if index < 0 || index >= saved.panes.len {
-				index = saved.active
-			}
-			scr := screen.restore_screen(saved.panes[index].screen)
+			idx := if index >= 0 && index < saved.panes.len { index } else { saved.active }
+			scr := screen.restore_screen(saved.panes[idx].screen)
 			text := scr.render()
-			if '-p' in args {
-				print(strip_ansi(text))
-			} else {
-				print(text)
-			}
+			print(if '-p' in args { strip_ansi(text) } else { text })
 		}
 		'split-window' {
+			if live() {
+				cmd_name := if '-h' in args[1..] { 'split_h' } else { 'split_v' }
+				resp := proto.call(address(), proto.Request{ cmd: cmd_name }) or {
+					println(err.msg())
+					return true
+				}
+				println('split: ${resp.panes} panes')
+				return true
+			}
 			saved_session := persist.load() or {
 				println('no sessions')
 				return true
@@ -145,6 +193,14 @@ pub fn handle() bool {
 			println('split: ${sess.panes.len} panes')
 		}
 		'kill-pane' {
+			if live() {
+				resp := proto.call(address(), proto.Request{ cmd: 'close', pane: pane_index(args[1..]) }) or {
+					println(err.msg())
+					return true
+				}
+				println('panes: ${resp.panes}')
+				return true
+			}
 			mut sess := session.restore(persist.load() or {
 				println('no sessions')
 				return true
@@ -203,8 +259,16 @@ pub fn handle() bool {
 				}
 				text += arg
 			}
-			persist.queue_input(text + '\r')
-			println('queued')
+			if live() {
+				resp := proto.call(address(), proto.Request{ cmd: 'send', text: text + '\r' }) or {
+					println(err.msg())
+					return true
+				}
+				println(if resp.ok { 'sent' } else { resp.text })
+			} else {
+				persist.queue_input(text + '\r')
+				println('queued')
+			}
 		}
 		else {
 			println('unknown command: ${cmd}')

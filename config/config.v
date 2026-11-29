@@ -19,7 +19,15 @@ pub mut:
 	scroll_down      string = 'pgdown'
 	scroll_home      string = 'home'
 	// Unbound by default; bind it in [keys] or [bindings] to reload the file.
-	reload string
+	reload    string
+	search    string = 'ctrl+f'
+	zoom      string = 'ctrl+z'
+	layout    string = 'ctrl+l'
+	swap_next string = 'alt+n'
+	swap_prev string = 'alt+p'
+	// Optional tmux-style prefix: first key enters prefix mode, second key is
+	// looked up in [prefix_bindings].
+	prefix string
 }
 
 // Theme controls pane borders and the status bar. Values are SGR parameter
@@ -42,16 +50,18 @@ pub mut:
 	mouse            bool   = true
 	split_fraction   f32    = 0.5
 	status_format    string = '{status}'
+	daemon_port      int    = 7331
 }
 
 // Config is the whole configuration document. `bindings` adds or overrides
 // key -> action mappings without changing the built-in Keys fields.
 pub struct Config {
 pub mut:
-	keys     Keys
-	theme    Theme
-	behavior Behavior
-	bindings map[string]string
+	keys            Keys
+	theme           Theme
+	behavior        Behavior
+	bindings        map[string]string
+	prefix_bindings map[string]string
 }
 
 // path returns the config file location. TKPANE_CONFIG overrides the default.
@@ -113,6 +123,12 @@ pub fn check(cfg Config) []string {
 	add(mut seen, cfg.keys.scroll_down, 'scroll_down', mut issues)
 	add(mut seen, cfg.keys.scroll_home, 'scroll_home', mut issues)
 	add(mut seen, cfg.keys.reload, 'reload', mut issues)
+	add(mut seen, cfg.keys.search, 'search', mut issues)
+	add(mut seen, cfg.keys.zoom, 'zoom', mut issues)
+	add(mut seen, cfg.keys.layout, 'layout', mut issues)
+	add(mut seen, cfg.keys.swap_next, 'swap_next', mut issues)
+	add(mut seen, cfg.keys.swap_prev, 'swap_prev', mut issues)
+	add(mut seen, cfg.keys.prefix, 'prefix', mut issues)
 	for key, action in cfg.bindings {
 		if action == '' {
 			issues << 'binding ${key} has an empty action'
@@ -133,6 +149,7 @@ pub fn describe(cfg Config) string {
 		'mouse: ${cfg.behavior.mouse}'
 		'split_fraction: ${cfg.behavior.split_fraction}'
 		'status_format: ${cfg.behavior.status_format}'
+		'daemon_port: ${cfg.behavior.daemon_port}'
 		'focused_border: ${cfg.theme.focused_border}'
 		'unfocused_border: ${cfg.theme.unfocused_border}'
 		'status_fg: ${cfg.theme.status_fg}'
@@ -167,6 +184,17 @@ fn key_actions(cfg Config) map[string]string {
 	out[cfg.keys.scroll_home] = 'scroll_home'
 	if cfg.keys.reload != '' {
 		out[cfg.keys.reload] = 'reload'
+	}
+	out[cfg.keys.search] = 'search'
+	out[cfg.keys.zoom] = 'zoom'
+	out[cfg.keys.layout] = 'layout'
+	out[cfg.keys.swap_next] = 'swap_next'
+	out[cfg.keys.swap_prev] = 'swap_prev'
+	if cfg.keys.prefix != '' {
+		out[cfg.keys.prefix] = 'prefix'
+	}
+	for key, action in cfg.prefix_bindings {
+		out['prefix ${key}'] = action
 	}
 	return out
 }
@@ -234,6 +262,12 @@ pub fn example() string {
 		'scroll_down = "pgdown"'
 		'scroll_home = "home"'
 		'reload = ""'
+		'search = "ctrl+f"'
+		'zoom = "ctrl+z"'
+		'layout = "ctrl+l"'
+		'swap_next = "alt+n"'
+		'swap_prev = "alt+p"'
+		'prefix = ""'
 		''
 		'[theme]'
 		'focused_border = "36"'
@@ -249,12 +283,17 @@ pub fn example() string {
 		'mouse = true'
 		'split_fraction = 0.5'
 		'status_format = "{status}"'
+		'daemon_port = 7331'
 		''
 		'# Extra key -> action bindings. Available actions: split_v, split_h,'
 		'# focus_next, focus_prev, close, rename, detach, quit, scroll_up,'
 		'# scroll_down, scroll_home.'
 		'[bindings]'
 		'# "ctrl+t" = "split_v"'
+		''
+		'# Optional prefix chords: press the prefix key, then a bound key.'
+		'[prefix_bindings]'
+		'# "s" = "split_v"'
 		'',
 	].join('\n')
 }

@@ -24,17 +24,23 @@ pub type ActionFn = fn (mut App) ?termkit.Cmd
 // App is the MVU model for the multiplexer.
 pub struct App {
 pub mut:
-	session    session.Session
-	cfg        config.Config
-	bindings   map[string]string
-	actions    map[string]ActionFn
-	width      int = 80
-	height     int = 24
-	status     string
-	renaming   bool
-	rename_buf string
-	drag_split int = -1
-	poll_ms    int = 60
+	session        session.Session
+	cfg            config.Config
+	bindings       map[string]string
+	actions        map[string]ActionFn
+	width          int = 80
+	height         int = 24
+	status         string
+	renaming       bool
+	rename_buf     string
+	drag_split     int = -1
+	poll_ms        int = 60
+	zoomed         bool
+	searching      bool
+	search_buf     string
+	search_matches int
+	search_index   int
+	prefix_active  bool
 }
 
 // new_app creates an model with one pane using the active config file.
@@ -113,8 +119,19 @@ fn builtin_bindings(cfg config.Config) map[string]string {
 	if cfg.keys.reload != '' {
 		m[cfg.keys.reload] = 'reload'
 	}
+	m[cfg.keys.search] = 'search'
+	m[cfg.keys.zoom] = 'zoom'
+	m[cfg.keys.layout] = 'layout'
+	m[cfg.keys.swap_next] = 'swap_next'
+	m[cfg.keys.swap_prev] = 'swap_prev'
+	if cfg.keys.prefix != '' {
+		m[cfg.keys.prefix] = 'prefix'
+	}
 	for key, action in cfg.bindings {
 		m[key] = action
+	}
+	for key, action in cfg.prefix_bindings {
+		m['prefix ${key}'] = action
 	}
 	return m
 }
@@ -133,6 +150,12 @@ fn builtin_actions() map[string]ActionFn {
 	m['scroll_down'] = scroll_down_action
 	m['scroll_home'] = scroll_home_action
 	m['reload'] = reload_action
+	m['search'] = search_action
+	m['zoom'] = zoom_action
+	m['layout'] = layout_action
+	m['swap_next'] = swap_next_action
+	m['swap_prev'] = swap_prev_action
+	m['prefix'] = prefix_action
 	return m
 }
 
@@ -203,6 +226,47 @@ fn scroll_home_action(mut model App) ?termkit.Cmd {
 	return none
 }
 
+fn search_action(mut model App) ?termkit.Cmd {
+	model.searching = true
+	model.search_buf = ''
+	model.search_index = 0
+	model.search_matches = 0
+	model.status = 'search: '
+	return none
+}
+
+fn zoom_action(mut model App) ?termkit.Cmd {
+	model.zoomed = !model.zoomed
+	model.relayout()
+	model.status = if model.zoomed { 'zoom on' } else { 'zoom off' }
+	return none
+}
+
+fn layout_action(mut model App) ?termkit.Cmd {
+	mode := model.session.next_layout()
+	model.relayout()
+	model.status = 'layout ${mode}'
+	return none
+}
+
+fn swap_next_action(mut model App) ?termkit.Cmd {
+	model.session.swap_active(1)
+	model.status = 'swapped with next'
+	return none
+}
+
+fn swap_prev_action(mut model App) ?termkit.Cmd {
+	model.session.swap_active(-1)
+	model.status = 'swapped with previous'
+	return none
+}
+
+fn prefix_action(mut model App) ?termkit.Cmd {
+	model.prefix_active = true
+	model.status = 'prefix'
+	return none
+}
+
 fn reload_action(mut model App) ?termkit.Cmd {
 	cfg := config.load()
 	model.cfg = cfg
@@ -263,7 +327,7 @@ fn (mut model App) apply_pane_defaults() {
 	}
 }
 
-fn (mut model App) start_pane(index int) {
+pub fn (mut model App) start_pane(index int) {
 	if index < 0 || index >= model.session.panes.len {
 		return
 	}
@@ -357,6 +421,41 @@ fn key_bytes(msg termkit.KeyMsg) string {
 	return msg.text()
 }
 
+fn (mut model App) run_search(reset bool) {
+	if model.session.panes.len == 0 {
+		return
+	}
+	mut scr := &model.session.panes[model.session.active].screen
+	needle := model.search_buf.to_lower()
+	mut matches := []int{}
+	if needle != '' {
+		for i, line in scr.plain_lines() {
+			if line.to_lower().contains(needle) {
+				matches << i
+			}
+		}
+	}
+	model.search_matches = matches.len
+	if matches.len == 0 {
+		model.status = 'search: ${model.search_buf} (0)'
+		return
+	}
+	if reset || model.search_index < 0 || model.search_index >= matches.len {
+		model.search_index = 0
+	}
+	line := matches[model.search_index]
+	offset := scr.history_len() - line
+	scr.set_view_offset(offset)
+	model.status = 'search: ${model.search_buf} (${model.search_index + 1}/${matches.len})'
+}
+
+fn (mut model App) search_next() {
+	if model.search_matches > 0 {
+		model.search_index = (model.search_index + 1) % model.search_matches
+	}
+	model.run_search(false)
+}
+
 fn (mut model App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
 	if model.renaming {
 		if msg.key == termkit.key_enter {
@@ -378,6 +477,43 @@ fn (mut model App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
 			}
 		}
 		model.status = 'rename pane: ${model.rename_buf}'
+		return none
+	}
+	if model.searching {
+		match msg.key {
+			termkit.key_enter {
+				model.search_next()
+				return none
+			}
+			termkit.key_esc {
+				model.searching = false
+				model.status = 'search cancelled'
+				return none
+			}
+			termkit.key_backspace {
+				if model.search_buf.len > 0 {
+					model.search_buf = model.search_buf[..model.search_buf.len - 1]
+				}
+			}
+			else {
+				text := printable_bytes(msg.utf8)
+				if text != '' {
+					model.search_buf += text
+				}
+			}
+		}
+		model.run_search(true)
+		return none
+	}
+	if model.prefix_active {
+		model.prefix_active = false
+		name := 'prefix ${key_name(msg)}'
+		if action := model.bindings[name] {
+			if handler := model.actions[action] {
+				return handler(mut model)
+			}
+		}
+		model.status = 'prefix: unknown key'
 		return none
 	}
 	name := key_name(msg)
@@ -474,6 +610,17 @@ fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 			}
 			model.drag_split = -1
 		}
+		.scroll {
+			if model.session.panes.len == 0 {
+				return
+			}
+			mut scr := &model.session.panes[model.session.active].screen
+			if msg.scroll == .up {
+				scr.scroll_up(3)
+			} else if msg.scroll == .down {
+				scr.scroll_down(3)
+			}
+		}
 		else {}
 	}
 }
@@ -495,10 +642,54 @@ fn (mut model App) poll() {
 }
 
 fn (mut model App) relayout() {
-	model.session.layout(model.area())
+	area := model.area()
+	if model.zoomed && model.session.panes.len > 0 {
+		i := if model.session.active >= 0 && model.session.active < model.session.panes.len {
+			model.session.active
+		} else {
+			0
+		}
+		mut pane := &model.session.panes[i]
+		pane.cols = area.width
+		pane.rows = area.height
+		pane.screen.resize(area.width, area.height)
+		pane.pty.resize(pane.cols, pane.rows)
+		return
+	}
+	model.session.layout(area)
 	for i in 0 .. model.session.panes.len {
 		model.session.panes[i].pty.resize(model.session.panes[i].cols, model.session.panes[i].rows)
 	}
+}
+
+// poll_now drains all PTYs once; used by the control server.
+pub fn (mut model App) poll_now() {
+	model.poll()
+}
+
+// send_to writes bytes to a pane without going through the key handler.
+pub fn (mut model App) send_to(pane int, text string) {
+	if pane >= 0 && pane < model.session.panes.len {
+		model.session.panes[pane].screen.reset_scroll()
+		model.session.panes[pane].pty.write(text)
+	}
+}
+
+// resize_to updates the whole window and all PTYs.
+pub fn (mut model App) resize_to(cols int, rows int) {
+	if cols > 0 && rows > 0 {
+		model.width = cols
+		model.height = rows
+		model.relayout()
+	}
+}
+
+pub fn (mut model App) split_pane(direction int) {
+	model.split_current(direction)
+}
+
+pub fn (mut model App) close_pane() {
+	model.close_active()
 }
 
 // init starts every restored pane and a polling timer.
@@ -610,6 +801,57 @@ fn styled_chars(line string) []string {
 	return out
 }
 
+// glyph_width measures the printable part of a styled cell so wide CJK and
+// emoji glyphs occupy two columns in the rendered grid.
+fn glyph_width(text string) int {
+	mut out := ''
+	mut i := 0
+	for i < text.len {
+		if text[i] == 27 {
+			i++
+			if i < text.len && text[i] == `[` {
+				i++
+				for i < text.len {
+					c := text[i]
+					i++
+					if c >= 0x40 && c <= 0x7e {
+						break
+					}
+				}
+			} else if i < text.len && text[i] == `]` {
+				i++
+				for i < text.len {
+					if text[i] == 7 {
+						i++
+						break
+					}
+					i++
+				}
+			} else if i < text.len {
+				i++
+			}
+			continue
+		}
+		b := text[i]
+		mut n := if b < 0x80 {
+			1
+		} else if b < 0xe0 {
+			2
+		} else if b < 0xf0 {
+			3
+		} else {
+			4
+		}
+		if i + n > text.len {
+			n = 1
+		}
+		out += text[i..i + n]
+		i += n
+	}
+	w := utf8_str_visible_length(out)
+	return if w < 1 { 1 } else { w }
+}
+
 fn (model App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
 	if rect.width < 3 || rect.height < 3 {
 		return
@@ -645,11 +887,12 @@ fn (model App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
 		}
 		mut x := rect.x + 1
 		for cell in styled_chars(line) {
-			if x >= rect.right() - 1 {
+			w := glyph_width(cell)
+			if x >= rect.right() - 1 || x + w > rect.right() - 1 {
 				break
 			}
 			put_cell(mut grid, x, rect.y + 1 + y, cell)
-			x++
+			x += w
 		}
 	}
 }
@@ -659,10 +902,19 @@ pub fn (model App) view() string {
 	w := if model.width > 0 { model.width } else { 80 }
 	h := if model.height > 1 { model.height - 1 } else { 1 }
 	mut grid := [][]string{len: h, init: []string{len: w, init: ' '}}
-	rects := model.session.rects(layout.Rect{ x: 0, y: 0, width: w, height: h })
-	for i, rect in rects {
-		if i < model.session.panes.len {
-			model.draw_pane(mut grid, rect, i)
+	area := layout.Rect{ x: 0, y: 0, width: w, height: h }
+	if model.zoomed && model.session.panes.len > 0 {
+		i := if model.session.active >= 0 && model.session.active < model.session.panes.len {
+			model.session.active
+		} else {
+			0
+		}
+		model.draw_pane(mut grid, area, i)
+	} else {
+		for i, rect in model.session.rects(area) {
+			if i < model.session.panes.len {
+				model.draw_pane(mut grid, rect, i)
+			}
 		}
 	}
 	mut lines := []string{len: h, init: ''}

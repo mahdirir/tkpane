@@ -17,8 +17,11 @@ replaced on its own:
 | `tty/` | PTY abstraction with POSIX `forkpty` and Windows ConPTY backends |
 | `session/` | Panes, split tree, layout and session snapshots |
 | `persist/` | Session/key-queue files and CLI storage helpers |
-| `app/` | termkit model, key/action registry, rendering and mouse resizing |
-| `cli/` | tmux-shaped commands operating on saved sessions |
+| `app/` | termkit model, key/action registry, rendering, search, zoom and mouse |
+| `proto/` | JSON-line control protocol shared by server and client |
+| `server/` | Live daemon owning PTYs and answering control commands |
+| `client/` | termkit attach client mirroring a live server session |
+| `cli/` | tmux-shaped commands over the live server or saved sessions |
 | `main.v` | Wiring: load config, attach or start, run the program |
 
 ## Configuration
@@ -41,6 +44,12 @@ scroll_up = "pgup"
 scroll_down = "pgdown"
 scroll_home = "home"
 reload = ""                # optional; re-read config.toml at runtime
+search = "ctrl+f"
+zoom = "ctrl+z"
+layout = "ctrl+l"
+swap_next = "alt+n"
+swap_prev = "alt+p"
+prefix = ""                # optional tmux-style prefix key
 
 [theme]
 focused_border = "36"      # SGR parameters, e.g. "1;31"
@@ -56,9 +65,14 @@ alt_screen = true
 mouse = true
 split_fraction = 0.5
 status_format = "{status}" # also {pane} and {panes}
+daemon_port = 7331         # TCP port for the control server
 
 [bindings]
 "ctrl+t" = "split_v"       # key -> action name
+
+# Optional prefix chords: press the prefix key, then a bound key.
+[prefix_bindings]
+"s" = "split_v"
 ```
 
 Keys are written as `ctrl+x`, `alt+x` or the names reported by termkit
@@ -80,7 +94,8 @@ model.bind_key('ctrl+g', 'my_action')
 
 Built-in names: `split_v`, `split_h`, `focus_next`, `focus_prev`, `close`,
 `rename`, `detach`, `quit`, `scroll_up`, `scroll_down`, `scroll_home`,
-`reload`. The reload action re-reads bindings, theme, shell, scrollback and
+`reload`, `search`, `zoom`, `layout`, `swap_next`, `swap_prev`, `prefix`.
+The reload action re-reads bindings, theme, shell, scrollback and
 status format immediately; `behavior.poll_ms` takes effect on next launch.
 
 `tkpane config check` reports invalid values and conflicting key bindings;
@@ -88,14 +103,19 @@ status format immediately; `behavior.poll_ms` takes effect on next launch.
 
 ## Status and limits
 
-Working prototype. Focused-pane splitting, resizable dividers, scrollback,
-renaming, OSC titles, live command output and a status bar work. Sessions can
-be detached and reattached, with a small tmux-shaped CLI.
+Working prototype. Focused-pane splitting, resizable dividers, scrollback with
+search, pane zoom, layout presets, prefix chords, renaming, OSC titles and
+clipboard, wide CJK/emoji glyphs, mouse wheel scrolling, live command output
+and a configurable status bar all work.
 
-Limits: attach restores panes, screens, scrollback and layout but starts fresh
-shell processes — live child processes are not preserved. The CLI is
-file-based and has no live server/control protocol. Scrollback is capped per
-pane by `behavior.scrollback_lines` (2000 by default).
+A live daemon (`tkpane server`) owns the PTYs and exposes a JSON-line TCP
+control protocol; `tkpane attach-session` connects to it and mirrors the
+session, so live shell processes survive detach/attach. Without a daemon the
+CLI falls back to file-based save/restore, which starts fresh shells.
+
+Limits: the control protocol is a small tkpane-specific JSON subset, not the
+full tmux protocol. Scrollback is capped per pane by
+`behavior.scrollback_lines` (2000 by default).
 
 ## Keys
 
@@ -108,8 +128,12 @@ pane by `behavior.scrollback_lines` (2000 by default).
 | `Ctrl+R` | rename the focused pane |
 | `Ctrl+X` | detach (save the session and quit) |
 | `Ctrl+Q` | quit (clears the saved session) |
-| `PgUp` / `PgDn` | scroll back / forward through scrollback |
+| `PgUp` / `PgDn` or wheel | scroll back / forward through scrollback |
 | `Home` | return to the live screen |
+| `Ctrl+F` | search scrollback (Enter next match, Esc cancel) |
+| `Ctrl+Z` | zoom / unzoom the focused pane |
+| `Ctrl+L` | cycle layout preset |
+| `Alt+N` / `Alt+P` | swap focused pane with next / previous |
 | drag a pane border | resize the split with the mouse |
 | other keys | forwarded to the focused shell |
 
@@ -139,7 +163,12 @@ tkpane kill-pane 1
 tkpane config init
 tkpane config check
 tkpane config show
+tkpane server                 # run the live control server
 ```
+
+With a server running, `list-sessions`, `capture-pane`, `send-keys`,
+`split-window` and `kill-pane` talk to it over TCP; `attach-session` opens a
+live client. Without one they operate on the saved session file.
 
 ## Tests
 
@@ -151,6 +180,9 @@ v test config
 v test screen
 v test session
 v test app
+v test proto
+v test server
+v test client
 v test tty
 ```
 

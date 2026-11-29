@@ -91,6 +91,33 @@ fn test_split_fraction_changes_layout() {
 	assert s.fraction(0) == 0.95
 }
 
+fn test_layout_modes_cover_area() {
+	mut s := new_session(40, 10)
+	s.split(split_vertical)
+	s.split(split_horizontal)
+	area := layout.Rect{ x: 0, y: 0, width: 40, height: 12 }
+	for mode in 0 .. 5 {
+		s.layout_mode = mode
+		rects := s.rects(area)
+		assert rects.len == 3
+		mut total := 0
+		for r in rects {
+			total += r.width * r.height
+		}
+		assert total == 40 * 12
+	}
+}
+
+fn test_swap_active_switches_panes() {
+	mut s := new_session(20, 5)
+	s.split(split_vertical)
+	first := s.active_pane().id
+	s.swap_active(1)
+	assert s.panes[0].id == first
+	s.swap_active(-1)
+	assert s.panes[1].id == first
+}
+
 fn test_session_snapshot_roundtrip() {
 	mut s := new_session(20, 5)
 	s.split(split_vertical)

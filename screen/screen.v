@@ -4,6 +4,11 @@ import termkit
 
 pub const default_history = 2000
 
+pub const attr_faint = u8(16)
+pub const attr_blink = u8(32)
+pub const attr_hidden = u8(64)
+pub const attr_strike = u8(128)
+
 // Cell is one visible character on a pane's screen.
 pub struct Cell {
 pub mut:
@@ -11,38 +16,50 @@ pub mut:
 	fg    string
 	bg    string
 	attrs u8
+	// span is the number of cells the glyph occupies: 1 normal, 2 wide,
+	// 0 continuation of the wide glyph immediately to its left.
+	span u8 = 1
 }
 
 // SavedScreen is the serializable form of a Screen, used by detach/attach.
 pub struct SavedScreen {
 pub mut:
-	cols           int
-	rows           int
-	cx             int
-	cy             int
-	fg             string
-	bg             string
-	attrs          u8
-	title          string
-	cursor_visible bool
-	cells          []Cell
-	history        [][]Cell
+	cols            int
+	rows            int
+	cx              int
+	cy              int
+	fg              string
+	bg              string
+	attrs           u8
+	title           string
+	cursor_visible  bool
+	autowrap        bool
+	origin_mode     bool
+	bracketed_paste bool
+	cursor_style    string
+	cells           []Cell
+	history         [][]Cell
 }
 
 // Screen is the visible state of a pane. It is independent of the terminal so
 // it can be fed and inspected in tests without a PTY.
 pub struct Screen {
 pub mut:
-	cols           int
-	rows           int
-	cx             int
-	cy             int
-	fg             string
-	bg             string
-	attrs          u8
-	title          string
-	cursor_visible bool = true
-	max_history    int  = default_history
+	cols            int
+	rows            int
+	cx              int
+	cy              int
+	fg              string
+	bg              string
+	attrs           u8
+	title           string
+	cursor_visible  bool = true
+	autowrap        bool = true
+	origin_mode     bool
+	bracketed_paste bool
+	cursor_style    string
+	clipboard       string
+	max_history     int = default_history
 mut:
 	cells         []Cell
 	saved_cx      int
@@ -175,25 +192,61 @@ pub fn (s Screen) scrolled() int {
 	return s.view_offset
 }
 
+// set_view_offset moves the viewing window to a specific scrollback offset.
+pub fn (mut s Screen) set_view_offset(value int) {
+	s.view_offset = if value < 0 { 0 } else { value }
+	if s.view_offset > s.history.len {
+		s.view_offset = s.history.len
+	}
+}
+
 // reset_scroll returns the view to the live screen.
 pub fn (mut s Screen) reset_scroll() {
 	s.view_offset = 0
 }
 
+// plain_lines returns history followed by the live rows without SGR codes.
+pub fn (s Screen) plain_lines() []string {
+	mut lines := []string{len: s.history.len + s.rows, init: ''}
+	for i, row in s.history {
+		mut text := ''
+		for c in row {
+			if c.span != 0 {
+				text += c.ch
+			}
+		}
+		lines[i] = text
+	}
+	for y in 0 .. s.rows {
+		mut text := ''
+		for c in s.cells_at(y) {
+			if c.span != 0 {
+				text += c.ch
+			}
+		}
+		lines[s.history.len + y] = text
+	}
+	return lines
+}
+
 // dump returns a serializable snapshot of the screen.
 pub fn (s Screen) dump() SavedScreen {
 	return SavedScreen{
-		cols:           s.cols
-		rows:           s.rows
-		cx:             s.cx
-		cy:             s.cy
-		fg:             s.fg
-		bg:             s.bg
-		attrs:          s.attrs
-		title:          s.title
-		cursor_visible: s.cursor_visible
-		cells:          s.cells.clone()
-		history:        s.history.clone()
+		cols:            s.cols
+		rows:            s.rows
+		cx:              s.cx
+		cy:              s.cy
+		fg:              s.fg
+		bg:              s.bg
+		attrs:           s.attrs
+		title:           s.title
+		cursor_visible:  s.cursor_visible
+		autowrap:        s.autowrap
+		origin_mode:     s.origin_mode
+		bracketed_paste: s.bracketed_paste
+		cursor_style:    s.cursor_style
+		cells:           s.cells.clone()
+		history:         s.history.clone()
 	}
 }
 
@@ -207,6 +260,10 @@ pub fn restore_screen(d SavedScreen) Screen {
 	s.attrs = d.attrs
 	s.title = d.title
 	s.cursor_visible = d.cursor_visible
+	s.autowrap = d.autowrap
+	s.origin_mode = d.origin_mode
+	s.bracketed_paste = d.bracketed_paste
+	s.cursor_style = d.cursor_style
 	if d.cells.len == d.cols * d.rows {
 		s.cells = d.cells.clone()
 	}
@@ -219,15 +276,42 @@ pub fn (mut s Screen) put(text string) {
 	if text == '' || s.cells.len == 0 || s.cx < 0 || s.cy < 0 || s.cx >= s.cols || s.cy >= s.rows {
 		return
 	}
+	mut width := utf8_str_visible_length(text)
+	if width < 1 {
+		width = 1
+	}
+	if width > 2 {
+		width = 1
+	}
+	if s.cx + width > s.cols {
+		s.cx = 0
+		s.line_feed()
+		if s.cy >= s.rows {
+			return
+		}
+	}
 	idx := s.cy * s.cols + s.cx
 	s.cells[idx].ch = text
 	s.cells[idx].fg = s.fg
 	s.cells[idx].bg = s.bg
 	s.cells[idx].attrs = s.attrs
-	s.cx++
-	if s.cx >= s.cols {
+	s.cells[idx].span = u8(width)
+	for x in s.cx + 1 .. s.cx + width {
+		if x < s.cols {
+			s.cells[s.cy * s.cols + x] = Cell{
+				fg:    s.fg
+				bg:    s.bg
+				attrs: s.attrs
+				span:  u8(0)
+			}
+		}
+	}
+	s.cx += width
+	if s.cx >= s.cols && s.autowrap {
 		s.cx = 0
 		s.line_feed()
+	} else if s.cx >= s.cols {
+		s.cx = s.cols - 1
 	}
 }
 
@@ -340,8 +424,15 @@ pub fn (mut s Screen) move_cursor(dx int, dy int) {
 
 // set_cursor moves to a one-based CSI row and column.
 pub fn (mut s Screen) set_cursor(row int, col int) {
-	r := if row < 1 { 1 } else { row }
+	mut r := if row < 1 { 1 } else { row }
 	c := if col < 1 { 1 } else { col }
+	if s.origin_mode {
+		top, bottom := s.scroll_bounds()
+		r += top
+		if r - 1 > bottom {
+			r = bottom + 1
+		}
+	}
 	s.cy = if r - 1 >= s.rows { s.rows - 1 } else { r - 1 }
 	s.cx = if c - 1 >= s.cols { s.cols - 1 } else { c - 1 }
 }
@@ -532,6 +623,9 @@ pub fn (s Screen) render() string {
 		row := s.cells_at(y)
 		for x in 0 .. s.cols {
 			c := row[x]
+			if c.span == 0 {
+				continue
+			}
 			if c.fg != current_fg || c.bg != current_bg || c.attrs != current_attrs {
 				line += '\x1b[0m'
 				if c.fg != '' {
@@ -543,14 +637,26 @@ pub fn (s Screen) render() string {
 				if c.attrs & termkit.attr_bold != 0 {
 					line += '\x1b[1m'
 				}
+				if c.attrs & attr_faint != 0 {
+					line += '\x1b[2m'
+				}
 				if c.attrs & termkit.attr_italic != 0 {
 					line += '\x1b[3m'
 				}
 				if c.attrs & termkit.attr_underline != 0 {
 					line += '\x1b[4m'
 				}
+				if c.attrs & attr_blink != 0 {
+					line += '\x1b[5m'
+				}
 				if c.attrs & termkit.attr_reverse != 0 {
 					line += '\x1b[7m'
+				}
+				if c.attrs & attr_hidden != 0 {
+					line += '\x1b[8m'
+				}
+				if c.attrs & attr_strike != 0 {
+					line += '\x1b[9m'
 				}
 				current_fg = c.fg
 				current_bg = c.bg

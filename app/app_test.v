@@ -161,6 +161,58 @@ fn test_reload_action_reads_config() {
 	assert model.session.panes[0].screen.max_history == 12
 }
 
+fn test_search_finds_scrollback() {
+	mut model := new_app(40, 10)
+	for _ in 0 .. 12 {
+		model.session.panes[0].screen.feed('needle line\r\n')
+	}
+	model.update(termkit.KeyMsg{ key: 'f', modifiers: .ctrl })
+	assert model.searching
+	for c in 'needle' {
+		model.update(termkit.KeyMsg{ key: c.ascii_str(), utf8: c.ascii_str() })
+	}
+	assert model.search_matches > 0
+	assert model.status.contains('needle')
+	model.update(termkit.KeyMsg{ key: termkit.key_esc })
+	assert !model.searching
+}
+
+fn test_zoom_and_layout_actions() {
+	mut model := new_app(40, 10)
+	model.update(termkit.KeyMsg{ key: 'z', modifiers: .ctrl })
+	assert model.zoomed
+	assert model.session.panes[0].cols == 40
+	model.update(termkit.KeyMsg{ key: 'z', modifiers: .ctrl })
+	assert !model.zoomed
+	model.update(termkit.KeyMsg{ key: 'l', modifiers: .ctrl })
+	assert model.session.layout_mode == 1
+}
+
+fn test_prefix_chord() {
+	mut cfg := config.Config{}
+	cfg.keys.prefix = 'ctrl+a'
+	cfg.prefix_bindings = {
+		's': 'split_v'
+	}
+	mut model := new_app_with_config(40, 10, cfg)
+	model.update(termkit.KeyMsg{ key: 'a', modifiers: .ctrl })
+	assert model.prefix_active
+	model.update(termkit.KeyMsg{ key: 's', utf8: 's' })
+	assert !model.prefix_active
+	assert model.session.panes.len == 2
+}
+
+fn test_mouse_wheel_scrolls() {
+	mut model := new_app(40, 10)
+	for _ in 0 .. 12 {
+		model.session.panes[0].screen.feed('line\r\n')
+	}
+	model.update(termkit.MouseMsg{ action: .scroll, scroll: .up })
+	assert model.session.panes[0].screen.scrolled() > 0
+	model.update(termkit.MouseMsg{ action: .scroll, scroll: .down })
+	assert model.session.panes[0].screen.scrolled() == 0
+}
+
 fn test_shell_from_config() {
 	mut cfg := config.Config{}
 	cfg.behavior.shell = '/bin/sh'

@@ -8,6 +8,12 @@ import tkpane.tty
 pub const split_horizontal = 0
 pub const split_vertical = 1
 
+pub const layout_tree = 0
+pub const layout_even_h = 1
+pub const layout_even_v = 2
+pub const layout_main_h = 3
+pub const layout_main_v = 4
+
 // Pane is one terminal pane with its own screen and child command.
 pub struct Pane {
 pub mut:
@@ -31,6 +37,7 @@ pub mut:
 	fractions        []f32
 	next_id          int = 1
 	default_fraction f32 = 0.5
+	layout_mode      int
 }
 
 // new_session creates a session with one pane.
@@ -193,11 +200,92 @@ pub fn (s Session) split_rect(index int, area layout.Rect) ?layout.Rect {
 
 // rects computes one rectangle per pane for the given area.
 pub fn (s Session) rects(area layout.Rect) []layout.Rect {
+	n := s.panes.len
+	if n <= 0 {
+		return []layout.Rect{}
+	}
+	match s.layout_mode {
+		layout_even_h {
+			mut out := []layout.Rect{len: n, init: layout.Rect{}}
+			mut y := area.y
+			for i in 0 .. n {
+				h := if i == n - 1 { area.bottom() - y } else { area.height / n }
+				out[i] = layout.Rect{ x: area.x, y: y, width: area.width, height: h }
+				y += h
+			}
+			return out
+		}
+		layout_even_v {
+			mut out := []layout.Rect{len: n, init: layout.Rect{}}
+			mut x := area.x
+			for i in 0 .. n {
+				w := if i == n - 1 { area.right() - x } else { area.width / n }
+				out[i] = layout.Rect{ x: x, y: area.y, width: w, height: area.height }
+				x += w
+			}
+			return out
+		}
+		layout_main_h {
+			mut out := []layout.Rect{len: n, init: layout.Rect{}}
+			mut first_h := int(s.default_fraction * f32(area.height))
+			if first_h < 1 {
+				first_h = 1
+			}
+			out[0] = layout.Rect{ x: area.x, y: area.y, width: area.width, height: first_h }
+			if n > 1 {
+				rest_y := area.y + first_h
+				rest_h := area.bottom() - rest_y
+				w := area.width / (n - 1)
+				for i in 1 .. n {
+					x := area.x + (i - 1) * w
+					width := if i == n - 1 { area.right() - x } else { w }
+					out[i] = layout.Rect{ x: x, y: rest_y, width: width, height: rest_h }
+				}
+			}
+			return out
+		}
+		layout_main_v {
+			mut out := []layout.Rect{len: n, init: layout.Rect{}}
+			mut first_w := int(s.default_fraction * f32(area.width))
+			if first_w < 1 {
+				first_w = 1
+			}
+			out[0] = layout.Rect{ x: area.x, y: area.y, width: first_w, height: area.height }
+			if n > 1 {
+				rest_x := area.x + first_w
+				rest_w := area.right() - rest_x
+				h := area.height / (n - 1)
+				for i in 1 .. n {
+					y := area.y + (i - 1) * h
+					height := if i == n - 1 { area.bottom() - y } else { h }
+					out[i] = layout.Rect{ x: rest_x, y: y, width: rest_w, height: height }
+				}
+			}
+			return out
+		}
+		else {}
+	}
 	mut out := [area]
 	for i, dir in s.splits {
 		divide_first(mut out, dir, fraction_at(s, i))
 	}
 	return out
+}
+
+pub fn (mut s Session) next_layout() int {
+	s.layout_mode = (s.layout_mode + 1) % 5
+	return s.layout_mode
+}
+
+pub fn (mut s Session) swap_active(delta int) {
+	if s.panes.len < 2 {
+		return
+	}
+	target := (s.active + delta + s.panes.len) % s.panes.len
+	tmp := s.panes[s.active]
+	s.panes[s.active] = s.panes[target]
+	s.panes[target] = tmp
+	s.active = target
 }
 
 // layout resizes each pane's screen to match its rectangle.
@@ -276,18 +364,20 @@ pub mut:
 // SavedSession is the on-disk form of a detached session.
 pub struct SavedSession {
 pub mut:
-	panes     []SavedPane
-	splits    []int
-	fractions []f32
-	active    int
+	panes       []SavedPane
+	splits      []int
+	fractions   []f32
+	active      int
+	layout_mode int
 }
 
 // snapshot captures everything that can be restored across a detach.
 pub fn snapshot(s &Session) SavedSession {
 	mut out := SavedSession{
-		splits:    s.splits.clone()
-		fractions: s.fractions.clone()
-		active:    s.active
+		splits:      s.splits.clone()
+		fractions:   s.fractions.clone()
+		active:      s.active
+		layout_mode: s.layout_mode
 	}
 	for pane in s.panes {
 		out.panes << SavedPane{
@@ -318,6 +408,7 @@ pub fn restore(d SavedSession) Session {
 	s.splits = d.splits.clone()
 	s.fractions = d.fractions.clone()
 	s.active = if d.active >= 0 && d.active < s.panes.len { d.active } else { 0 }
+	s.layout_mode = d.layout_mode
 	s.next_id = largest_id + 1
 	if s.next_id < 2 {
 		s.next_id = 2
