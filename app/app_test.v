@@ -61,6 +61,35 @@ fn test_app_view_shows_screen_content() {
 	assert model.view().contains('hello world')
 }
 
+fn test_focused_pane_draws_cursor() {
+	mut model := new_app(40, 10)
+	model.session.panes[0].screen.feed('abc')
+	assert model.view().contains('\x1b[7m')
+	model.session.panes[0].screen.cursor_visible = false
+	assert !model.view().contains('\x1b[7m')
+}
+
+fn test_view_shows_scrollbar_and_position() {
+	mut model := new_app(40, 10)
+	for _ in 0 .. 12 {
+		model.session.panes[0].screen.feed('line\r\n')
+	}
+	assert model.view().contains('█')
+	model.session.panes[0].screen.scroll_up(3)
+	view := model.view()
+	assert view.contains('█')
+	assert view.contains('scroll 1:3')
+}
+
+fn test_cursor_blinks_via_poll() {
+	mut model := new_app(40, 10)
+	model.poll_ms = 500
+	model.poll()
+	assert !model.cursor_blink
+	model.poll()
+	assert model.cursor_blink
+}
+
 fn test_app_view_shows_second_pane_content() {
 	mut model := new_app(40, 10)
 	defer {
@@ -79,8 +108,8 @@ fn test_app_window_size_updates_layout() {
 	model.update(termkit.WindowSizeMsg{ width: 30, height: 8 })
 	assert model.width == 30
 	assert model.height == 8
-	assert model.session.panes[0].cols == 30
-	assert model.session.panes[0].rows == 7
+	assert model.session.panes[0].cols == 27
+	assert model.session.panes[0].rows == 5
 }
 
 fn test_poll_does_not_crash_without_pty() {
@@ -92,14 +121,22 @@ fn test_poll_does_not_crash_without_pty() {
 	assert model.session.panes.len == 1
 }
 
+fn test_release_keys_are_ignored() {
+	mut model := new_app(40, 10)
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl, kind: .release })
+	assert model.session.panes.len == 1
+	model.update(termkit.KeyMsg{ key: 'n', modifiers: .ctrl, kind: .release })
+	assert model.session.active == 0
+}
+
 fn test_key_bytes_handles_line_burst() {
 	msg := termkit.KeyMsg{ key: 'e', utf8: 'echo hi\n' }
-	assert key_bytes(msg) == 'echo hi\n'
+	assert key_bytes(msg) == 'echo hi' + enter_bytes()
 }
 
 fn test_key_bytes_special_keys() {
 	assert key_bytes(termkit.KeyMsg{ key: 'x', utf8: 'x' }) == 'x'
-	assert key_bytes(termkit.KeyMsg{ key: termkit.key_enter, utf8: '\r' }) == '\n'
+	assert key_bytes(termkit.KeyMsg{ key: termkit.key_enter, utf8: '\r' }) == enter_bytes()
 	assert key_bytes(termkit.KeyMsg{ key: termkit.key_up, utf8: '\x1b[A' }) == '\x1b[A'
 	assert key_bytes(termkit.KeyMsg{ key: 'q', modifiers: .ctrl, utf8: '\x11' }) == '\x11'
 }
@@ -235,7 +272,7 @@ fn test_zoom_and_layout_actions() {
 	}
 	model.update(termkit.KeyMsg{ key: 'z', modifiers: .ctrl })
 	assert model.zoomed
-	assert model.session.panes[0].cols == 40
+	assert model.session.panes[0].cols == 37
 	model.update(termkit.KeyMsg{ key: 'z', modifiers: .ctrl })
 	assert !model.zoomed
 	model.update(termkit.KeyMsg{ key: 'l', modifiers: .ctrl })
@@ -257,6 +294,29 @@ fn test_prefix_chord() {
 	model.update(termkit.KeyMsg{ key: 's', utf8: 's' })
 	assert !model.prefix_active
 	assert model.session.panes.len == 2
+}
+
+fn test_click_focuses_pane() {
+	mut model := new_app(80, 24)
+	defer {
+		close_app_ptys(mut model)
+	}
+	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
+	assert model.session.active == 1
+	model.update(termkit.MouseMsg{ x: 5, y: 5, button: .left, action: .down })
+	assert model.session.active == 0
+}
+
+fn test_mouse_forwarding_when_app_enables_it() {
+	mut model := new_app(80, 24)
+	defer {
+		close_app_ptys(mut model)
+	}
+	model.session.panes[0].screen.mouse_reporting = true
+	model.update(termkit.MouseMsg{ x: 5, y: 5, button: .left, action: .down })
+	assert model.mouse_forward
+	model.update(termkit.MouseMsg{ x: 6, y: 5, button: .left, action: .up })
+	assert !model.mouse_forward
 }
 
 fn test_mouse_wheel_scrolls() {
@@ -351,13 +411,13 @@ fn test_mouse_resizes_preset_main_v() {
 	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
 	model.session.layout_mode = session.layout_main_v
 	model.relayout()
-	assert model.session.panes[0].cols == 40
+	assert model.session.panes[0].cols == 37
 	model.update(termkit.MouseMsg{ x: 39, y: 2, button: .left, action: .down })
 	assert model.drag_preset
 	assert model.drag_split == -1
 	model.update(termkit.MouseMsg{ x: 20, y: 2, button: .left, action: .drag })
 	assert model.session.default_fraction < 0.5
-	assert model.session.panes[0].cols < 40
+	assert model.session.panes[0].cols < 37
 	model.update(termkit.MouseMsg{ action: .up })
 	assert !model.drag_preset
 	assert model.status == 'resized'
@@ -371,12 +431,12 @@ fn test_mouse_resizes_preset_main_h() {
 	model.update(termkit.KeyMsg{ key: 'b', modifiers: .ctrl })
 	model.session.layout_mode = session.layout_main_h
 	model.relayout()
-	assert model.session.panes[0].rows == 11
+	assert model.session.panes[0].rows == 9
 	model.update(termkit.MouseMsg{ x: 3, y: 10, button: .left, action: .down })
 	assert model.drag_preset
 	model.update(termkit.MouseMsg{ x: 3, y: 4, button: .left, action: .drag })
 	assert model.session.default_fraction < 0.5
-	assert model.session.panes[0].rows < 11
+	assert model.session.panes[0].rows < 9
 	model.update(termkit.MouseMsg{ action: .up })
 	assert !model.drag_preset
 }

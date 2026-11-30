@@ -36,6 +36,8 @@ pub mut:
 	autowrap        bool
 	origin_mode     bool
 	bracketed_paste bool
+	mouse_reporting bool
+	mouse_sgr       bool
 	cursor_style    string
 	cells           []Cell
 	history         [][]Cell
@@ -57,6 +59,8 @@ pub mut:
 	autowrap        bool = true
 	origin_mode     bool
 	bracketed_paste bool
+	mouse_reporting bool
+	mouse_sgr       bool
 	cursor_style    string
 	clipboard       string
 	max_history     int = default_history
@@ -244,6 +248,8 @@ pub fn (s Screen) dump() SavedScreen {
 		autowrap:        s.autowrap
 		origin_mode:     s.origin_mode
 		bracketed_paste: s.bracketed_paste
+		mouse_reporting: s.mouse_reporting
+		mouse_sgr:       s.mouse_sgr
 		cursor_style:    s.cursor_style
 		cells:           s.cells.clone()
 		history:         s.history.clone()
@@ -263,6 +269,8 @@ pub fn restore_screen(d SavedScreen) Screen {
 	s.autowrap = d.autowrap
 	s.origin_mode = d.origin_mode
 	s.bracketed_paste = d.bracketed_paste
+	s.mouse_reporting = d.mouse_reporting
+	s.mouse_sgr = d.mouse_sgr
 	s.cursor_style = d.cursor_style
 	if d.cells.len == d.cols * d.rows {
 		s.cells = d.cells.clone()

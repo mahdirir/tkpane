@@ -248,8 +248,13 @@ pub fn (mut s Server) handle(mut conn net.TcpConn) {
 		}
 		'send' {
 			idx := if req.pane >= 0 { req.pane } else { s.model.session.active }
-			s.model.send_to(idx, req.text)
-			s.queue_notice(cid, req.text)
+			mut text := req.text
+			$if windows {
+				// A POSIX client may send LF to a Windows ConPTY shell.
+				text = text.replace('\n', '\r')
+			}
+			s.model.send_to(idx, text)
+			s.queue_notice(cid, text)
 		}
 		'split_v' {
 			s.model.split_pane(1)

@@ -13,7 +13,7 @@ fn test_fit_normalises_frame() {
 
 fn test_key_bytes_line_burst() {
 	msg := termkit.KeyMsg{ key: 'e', utf8: 'echo hi\n' }
-	assert key_bytes(msg) == 'echo hi\n'
+	assert key_bytes(msg) == 'echo hi' + enter_bytes()
 }
 
 fn test_remote_client_count_accessor() {

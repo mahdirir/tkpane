@@ -295,11 +295,19 @@ pub fn (mut s Session) layout(area layout.Rect) {
 		if i >= s.panes.len {
 			break
 		}
-		s.panes[i].cols = r.width
-		s.panes[i].rows = r.height
-		if r.width > 0 && r.height > 0 {
-			s.panes[i].screen.resize(r.width, r.height)
+		// The renderer uses the first/last rows for the border and the last
+		// column for the scrollbar, so the screen must match the interior.
+		mut cols := r.width - 3
+		mut rows := r.height - 2
+		if cols < 1 {
+			cols = 1
 		}
+		if rows < 1 {
+			rows = 1
+		}
+		s.panes[i].cols = cols
+		s.panes[i].rows = rows
+		s.panes[i].screen.resize(cols, rows)
 	}
 }
 

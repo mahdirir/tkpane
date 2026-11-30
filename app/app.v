@@ -36,6 +36,9 @@ pub mut:
 	rename_buf     string
 	drag_split     int = -1
 	drag_preset    bool
+	cursor_blink   bool = true
+	blink_ticks    int
+	mouse_forward  bool
 	poll_ms        int = 60
 	zoomed         bool
 	searching      bool
@@ -373,6 +376,16 @@ fn (mut model App) rename_active() {
 // line as one KeyMsg whose utf8 mixes text with a trailing newline; in that
 // case KeyMsg.text() deliberately returns '', so the bytes must be taken from
 // utf8 directly. Escape-bearing events (named keys) are left to the caller.
+// Enter differs by backend: ConPTY/cmd.exe needs a carriage return while a
+// POSIX pty in cooked mode accepts a newline.
+fn enter_bytes() string {
+	$if windows {
+		return '\r'
+	} $else {
+		return '\n'
+	}
+}
+
 fn printable_bytes(raw string) string {
 	if raw == '' || raw.contains('\x1b') {
 		return ''
@@ -380,7 +393,7 @@ fn printable_bytes(raw string) string {
 	mut out := ''
 	for b in raw.bytes() {
 		if b == 10 || b == 13 {
-			out += '\n'
+			out += enter_bytes()
 		} else if b >= 0x20 && b != 0x7f {
 			out += b.ascii_str()
 		}
@@ -391,7 +404,7 @@ fn printable_bytes(raw string) string {
 fn key_bytes(msg termkit.KeyMsg) string {
 	match msg.key {
 		termkit.key_enter {
-			return '\n'
+			return enter_bytes()
 		}
 		termkit.key_tab {
 			return '\t'
@@ -488,6 +501,11 @@ fn (mut model App) search_next() {
 }
 
 fn (mut model App) handle_key(msg termkit.KeyMsg) ?termkit.Cmd {
+	// termkit reports both key-down and key-up. Forwarding both would echo
+	// every typed character twice, so only press events drive the model.
+	if !msg.is_press() {
+		return none
+	}
 	if model.renaming {
 		if msg.key == termkit.key_enter {
 			model.rename_active()
@@ -659,9 +677,84 @@ fn (mut model App) drag_preset_divider(x int, y int) {
 	}
 }
 
+fn (model App) pane_at(x int, y int) int {
+	area := model.area()
+	if model.zoomed {
+		return model.session.active
+	}
+	for i, rect in model.session.rects(area) {
+		if i < model.session.panes.len && x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom() {
+			return i
+		}
+	}
+	return -1
+}
+
+fn mouse_button_code(msg termkit.MouseMsg) int {
+	mut b := match msg.button {
+		.middle {
+			1
+		}
+		.right {
+			2
+		}
+		else {
+			0
+		}
+	}
+	if msg.scroll == .up {
+		b = 64
+	} else if msg.scroll == .down {
+		b = 65
+	}
+	if msg.modifiers.has(.shift) {
+		b += 4
+	}
+	if msg.modifiers.has(.alt) {
+		b += 8
+	}
+	if msg.modifiers.has(.ctrl) {
+		b += 16
+	}
+	return b
+}
+
+fn (mut model App) forward_mouse(msg termkit.MouseMsg) bool {
+	if model.session.panes.len == 0 {
+		return false
+	}
+	i := model.session.active
+	scr := model.session.panes[i].screen
+	if !scr.mouse_reporting {
+		return false
+	}
+	area := model.area()
+	rect := model.session.rects(area)[i]
+	sx := msg.x - rect.x
+	sy := msg.y - rect.y
+	if sx < 1 || sy < 1 || sx > rect.width || sy > rect.height {
+		return false
+	}
+	final := if msg.action == .up { 'm' } else { 'M' }
+	event := '\x1b[<${mouse_button_code(msg)};${sx};${sy}${final}'
+	model.session.panes[i].pty.write(event)
+	return true
+}
+
 fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
+	if msg.action == .down {
+		idx := model.pane_at(msg.x, msg.y)
+		if idx >= 0 && idx != model.session.active {
+			model.session.active = idx
+			model.status = 'focused ${idx + 1}/${model.session.panes.len}'
+		}
+	}
 	match msg.action {
 		.down {
+			if model.forward_mouse(msg) {
+				model.mouse_forward = true
+				return
+			}
 			if msg.button == .left {
 				model.drag_preset = model.preset_divider_at(msg.x, msg.y)
 				if model.drag_preset {
@@ -676,6 +769,10 @@ fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 			}
 		}
 		.drag {
+			if model.mouse_forward {
+				model.forward_mouse(msg)
+				return
+			}
 			if msg.button != .left {
 				return
 			}
@@ -702,6 +799,11 @@ fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 			}
 		}
 		.up {
+			if model.mouse_forward {
+				model.forward_mouse(msg)
+				model.mouse_forward = false
+				return
+			}
 			if model.drag_split >= 0 || model.drag_preset {
 				model.status = 'resized'
 			}
@@ -709,6 +811,9 @@ fn (mut model App) handle_mouse(msg termkit.MouseMsg) {
 			model.drag_preset = false
 		}
 		.scroll {
+			if model.forward_mouse(msg) {
+				return
+			}
 			if model.session.panes.len == 0 {
 				return
 			}
@@ -737,6 +842,17 @@ fn (mut model App) poll() {
 			model.status = 'pane ${i + 1} exited'
 		}
 	}
+	// A roughly 500 ms blink driven by the existing poll timer; this also
+	// makes the cursor blink in attach clients because the server renders it.
+	mut interval := 500 / model.poll_ms
+	if interval < 1 {
+		interval = 1
+	}
+	model.blink_ticks++
+	if model.blink_ticks >= interval {
+		model.blink_ticks = 0
+		model.cursor_blink = !model.cursor_blink
+	}
 }
 
 fn (mut model App) relayout() {
@@ -748,9 +864,11 @@ fn (mut model App) relayout() {
 			0
 		}
 		mut pane := &model.session.panes[i]
-		pane.cols = area.width
-		pane.rows = area.height
-		pane.screen.resize(area.width, area.height)
+		cols := if area.width > 3 { area.width - 3 } else { 1 }
+		rows := if area.height > 2 { area.height - 2 } else { 1 }
+		pane.cols = cols
+		pane.rows = rows
+		pane.screen.resize(cols, rows)
 		pane.pty.resize(pane.cols, pane.rows)
 		return
 	}
@@ -984,13 +1102,50 @@ fn (model App) draw_pane(mut grid [][]string, rect layout.Rect, index int) {
 			break
 		}
 		mut x := rect.x + 1
+		content_limit := rect.right() - 2
 		for cell in styled_chars(line) {
 			w := glyph_width(cell)
-			if x >= rect.right() - 1 || x + w > rect.right() - 1 {
+			if x >= content_limit || x + w > content_limit {
 				break
 			}
 			put_cell(mut grid, x, rect.y + 1 + y, cell)
 			x += w
+		}
+	}
+	// Scrollbar on the right edge: the thumb sits at the bottom when live and
+	// moves upward as scrollback is revealed.
+	scr := model.session.panes[index].screen
+	bar_x := rect.right() - 2
+	bar_h := rect.height - 2
+	if bar_x > rect.x + 1 && bar_h > 1 {
+		total := scr.history_len() + scr.rows
+		top := scr.history_len() - scr.scrolled()
+		mut thumb := if total > 0 { top * (bar_h - 1) / total } else { bar_h - 1 }
+		if thumb < 0 {
+			thumb = 0
+		}
+		if thumb >= bar_h {
+			thumb = bar_h - 1
+		}
+		mark := if scr.scrolled() > 0 { '\x1b[33m█\x1b[0m' } else { '█' }
+		for y in 0 .. bar_h {
+			put_cell(mut grid, bar_x, rect.y + 1 + y, if y == thumb { mark } else { '│' })
+		}
+	}
+	// The focused pane shows a block cursor so it is clear where input lands.
+	if index == model.session.active && scr.cursor_visible && model.cursor_blink && scr.scrolled() == 0 {
+		cx := scr.cx
+		cy := scr.cy
+		if cx >= 0 && cx < rect.width - 3 && cy >= 0 && cy < rect.height - 2 {
+			gx := rect.x + 1 + cx
+			gy := rect.y + 1 + cy
+			if gy >= 0 && gy < grid.len && gx >= 0 && gx < grid[gy].len {
+				mut under := grid[gy][gx]
+				if under == '' {
+					under = ' '
+				}
+				grid[gy][gx] = '\x1b[7m' + under + '\x1b[27m'
+			}
 		}
 	}
 }
@@ -1019,7 +1174,15 @@ pub fn (model App) view() string {
 	for y, row in grid {
 		lines[y] = row.join('')
 	}
-	mut status := format_status(model.cfg, model.status, model.session.active + 1, model.session.panes.len)
+	mut scroll_note := ''
+	for i, pane in model.session.panes {
+		offset := pane.screen.scrolled()
+		if offset > 0 {
+			scroll_note = ' scroll ${i + 1}:${offset}'
+			break
+		}
+	}
+	mut status := format_status(model.cfg, model.status, model.session.active + 1, model.session.panes.len) + scroll_note
 	if status.len > w {
 		status = status[..w]
 	}

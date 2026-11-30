@@ -271,6 +271,12 @@ fn (mut s Screen) set_private_mode(mode int, enabled bool) {
 		25 {
 			s.cursor_visible = enabled
 		}
+		1000, 1002, 1003 {
+			s.mouse_reporting = enabled
+		}
+		1006, 1015 {
+			s.mouse_sgr = enabled
+		}
 		2004 {
 			s.bracketed_paste = enabled
 		}

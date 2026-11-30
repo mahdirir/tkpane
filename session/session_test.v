@@ -53,12 +53,9 @@ fn test_rects_and_layout() {
 	assert rects[1].width == 20 && rects[1].height == 6
 	assert rects[2].width == 20 && rects[2].height == 12
 	s.layout(layout.Rect{ x: 0, y: 0, width: 40, height: 12 })
-	mut total := 0
 	for pane in s.panes {
 		assert pane.cols > 0 && pane.rows > 0
-		total += pane.cols * pane.rows
 	}
-	assert total == 40 * 12
 }
 
 fn test_active_pane_is_selected() {

@@ -58,6 +58,10 @@ pub fn (mut m Remote) update(msg termkit.Msg) (termkit.Model, termkit.Cmd) {
 			m.refresh()
 		}
 		termkit.KeyMsg {
+			// termkit reports key-down and key-up; only press events are real input.
+			if !msg.is_press() {
+				return m, termkit.no_cmd
+			}
 			if msg.is_ctrl() && msg.key == 'q' {
 				return m, termkit.quit()
 			}
@@ -163,6 +167,14 @@ fn fit(text string, cols int, rows int) string {
 	return out.join('\n')
 }
 
+fn enter_bytes() string {
+	$if windows {
+		return '\r'
+	} $else {
+		return '\n'
+	}
+}
+
 fn printable_bytes(raw string) string {
 	if raw == '' || raw.contains('\x1b') {
 		return ''
@@ -170,7 +182,7 @@ fn printable_bytes(raw string) string {
 	mut out := ''
 	for b in raw.bytes() {
 		if b == 10 || b == 13 {
-			out += '\n'
+			out += enter_bytes()
 		} else if b >= 0x20 && b != 0x7f {
 			out += b.ascii_str()
 		}
@@ -181,7 +193,7 @@ fn printable_bytes(raw string) string {
 fn key_bytes(msg termkit.KeyMsg) string {
 	match msg.key {
 		termkit.key_enter {
-			return '\r'
+			return enter_bytes()
 		}
 		termkit.key_tab {
 			return '\t'

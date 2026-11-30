@@ -154,6 +154,15 @@ fn test_cursor_style_and_private_modes() {
 	assert s.cursor_style == 'bar'
 }
 
+fn test_mouse_modes_from_ansi() {
+	mut s := new_screen(4, 1)
+	s.feed('\x1b[?1000h\x1b[?1006h')
+	assert s.mouse_reporting
+	assert s.mouse_sgr
+	s.feed('\x1b[?1000l')
+	assert !s.mouse_reporting
+}
+
 fn test_extended_sgr_attributes() {
 	mut s := new_screen(2, 1)
 	s.feed('\x1b[1;2;5;9;38;5;42mX')
