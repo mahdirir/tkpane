@@ -96,8 +96,10 @@ v test tmux
 v test tty
 ```
 
-`run_wsl_test.sh` is the scripted Linux end-to-end check. On Windows,
-`scripts/daemon_e2e.ps1` exercises the live control server.
+`run_e2e.vsh` is the scripted end-to-end check. On Linux it launches the app
+under `script`, runs a command in two panes, and checks both outputs and a
+clean quit. On Windows it exercises the live control server end to end. Run
+it with `v run run_e2e.vsh`.
 
 ## License
 
