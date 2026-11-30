@@ -17,22 +17,39 @@ scrollback.
 - Live daemon with a token-authenticated TCP control protocol and a tmux-style CLI.
 - Detach/attach that preserves live shell processes when the daemon is running.
 
-## Quick start
+## Install and run
+
+Quickest (prebuilt binary):
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/mahdirir/tm/main/install.sh | bash
+
+# Windows (PowerShell)
+powershell -c "irm https://raw.githubusercontent.com/mahdirir/tm/main/install.ps1 | iex"
+```
+
+Pin a version or install directory with `TM_VERSION` / `TM_INSTALL`.
+
+Build from source (requires V 0.5.2+):
+
+```sh
+git clone https://github.com/mahdirir/tm.git
+cd tm
+v install mahdirir.termkit
+v build -o tm .
+./tm
+```
+
+Or run without installing:
 
 ```sh
 v install mahdirir.termkit
 v run .
 ```
 
-Or build a standalone binary:
-
-```sh
-v build -o tm .
-./tm
-```
-
-On Windows, `tm.exe` works the same way. Generate a config file with
-`tm config init`, then edit `~/.tm/config.toml`.
+On Windows the binary is `tm.exe`. Generate a config file with `tm config
+init`, then edit `~/.tm/config.toml`.
 
 ## Keys
 

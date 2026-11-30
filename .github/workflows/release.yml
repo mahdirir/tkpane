@@ -1,0 +1,60 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install V
+        run: |
+          git clone --depth 1 https://github.com/vlang/v.git /tmp/v
+          cd /tmp/v && make -j2
+          echo "/tmp/v" >> $GITHUB_PATH
+      - name: Build
+        run: v build -prod -o tm-linux-x64 .
+      - name: Upload
+        uses: softprops/action-gh-release@v2
+        with:
+          files: tm-linux-x64
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install V
+        run: |
+          git clone --depth 1 https://github.com/vlang/v.git C:\v
+          cd C:\v
+          .\make.bat
+          echo "C:\v" >> $env:GITHUB_PATH
+        shell: pwsh
+      - name: Build
+        run: v build -prod -o tm-windows-x64.exe .
+      - name: Upload
+        uses: softprops/action-gh-release@v2
+        with:
+          files: tm-windows-x64.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install V
+        run: |
+          git clone --depth 1 https://github.com/vlang/v.git /tmp/v
+          cd /tmp/v && make -j2
+          echo "/tmp/v" >> $GITHUB_PATH
+      - name: Build
+        run: v build -prod -o tm-darwin-arm64 .
+      - name: Upload
+        uses: softprops/action-gh-release@v2
+        with:
+          files: tm-darwin-arm64
