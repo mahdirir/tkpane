@@ -84,6 +84,24 @@ tm tmux ls                      # tmux-style aliases
 tm tmux -CC                     # tmux-style control mode
 ```
 
+## MCP server
+
+`tm mcp` runs a Model Context Protocol server over stdio, so agents can read
+and control tm like any MCP tool server. Add it to your client config:
+
+```json
+{
+  "mcpServers": {
+    "tm": { "command": "tm", "args": ["mcp"] }
+  }
+}
+```
+
+Exposed tools: `list_panes`, `capture_pane`, `send_keys`, `split_pane`,
+`close_pane`, `focus_pane`, `resize`, `get_status`, `new_session`, `detach`.
+Resources: `pane://<n>` for each pane's screen. The server starts a live
+daemon automatically if one is not running.
+
 Without a running server, session commands operate on the saved session file
 and attaching starts fresh shells.
 

@@ -268,6 +268,14 @@ pub fn (mut s Server) handle(mut conn net.TcpConn) {
 			s.model.close_pane()
 			response.panes = s.model.session.panes.len
 		}
+		'focus' {
+			idx := req.pane
+			if idx >= 0 && idx < s.model.session.panes.len {
+				s.model.session.active = idx
+				s.model.status = 'focused ${idx + 1}/${s.model.session.panes.len}'
+			}
+			response.panes = s.model.session.panes.len
+		}
 		'resize' {
 			s.model.resize_to(req.cols, req.rows)
 		}

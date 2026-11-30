@@ -4,11 +4,15 @@ import termkit
 import tm.app
 import tm.cli
 import tm.config
+import tm.mcp
 import tm.persist
 import tm.tmux
 
 fn main() {
 	if tmux.handle() {
+		return
+	}
+	if mcp.handle() {
 		return
 	}
 	if cli.handle() {
