@@ -2,7 +2,7 @@ module client
 
 import termkit
 import time
-import tkpane.proto
+import tm.proto
 
 pub struct PollMsg {
 pub:

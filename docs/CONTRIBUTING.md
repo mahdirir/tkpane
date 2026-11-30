@@ -4,9 +4,9 @@
 
 ```sh
 v install mahdirir.termkit
-git clone https://github.com/mahdirir/tkpane.git
-cd tkpane
-v build -o tkpane .
+git clone https://github.com/mahdirir/tm.git
+cd tm
+v build -o tm .
 ```
 
 ## Before submitting a change

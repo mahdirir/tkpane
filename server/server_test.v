@@ -3,11 +3,11 @@ module server
 import os
 import net
 import time
-import tkpane.proto
+import tm.proto
 
 fn test_address_roundtrip() {
 	old := os.getenv('HOME')
-	dir := os.join_path(os.vtmp_dir(), 'tkpane-server-test-home')
+	dir := os.join_path(os.vtmp_dir(), 'tm-server-test-home')
 	os.mkdir_all(dir) or {}
 	defer {
 		if old == '' {

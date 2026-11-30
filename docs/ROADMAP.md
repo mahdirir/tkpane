@@ -15,7 +15,7 @@
 
 ## Known limits
 
-- The control protocol is tkpane-specific JSON, not the full tmux wire protocol;
+- The control protocol is tm-specific JSON, not the full tmux wire protocol;
   control-mode layout data is synthesized.
 - `behavior.poll_ms` is read at startup; changing it needs a restart.
 - File-based attach (no daemon) starts fresh shells; live processes need the daemon.

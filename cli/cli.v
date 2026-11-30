@@ -1,19 +1,19 @@
 module cli
 
 import os
-import tkpane.client
-import tkpane.config
-import tkpane.persist
-import tkpane.proto
-import tkpane.screen
-import tkpane.server
-import tkpane.session
+import tm.client
+import tm.config
+import tm.persist
+import tm.proto
+import tm.screen
+import tm.server
+import tm.session
 
 // tmux-shaped CLI. Commands talk to a live control server when one is running,
 // and fall back to the saved session file otherwise.
 
 fn usage() {
-	println('usage: tkpane [new-session | attach-session | list-sessions |')
+	println('usage: tm [new-session | attach-session | list-sessions |')
 	println('              capture-pane [-p] [pane] | split-window [-h|-v] [pane] |')
 	println('              kill-pane [pane] | send-keys <text> | server |')
 	println('              config [init|path|show|check]]')
@@ -136,9 +136,9 @@ pub fn handle() bool {
 					println(err.msg())
 					return true
 				}
-				println('tkpane: ${resp.panes} panes (attached): ${resp.text}')
+				println('tm: ${resp.panes} panes (attached): ${resp.text}')
 			} else if saved := persist.load() {
-				println('tkpane: ${saved.panes.len} panes (detached)')
+				println('tm: ${saved.panes.len} panes (detached)')
 			} else {
 				println('no sessions')
 			}

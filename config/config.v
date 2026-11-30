@@ -67,13 +67,13 @@ pub mut:
 	prefix_bindings map[string]string
 }
 
-// path returns the config file location. TKPANE_CONFIG overrides the default.
+// path returns the config file location. TM_CONFIG overrides the default.
 pub fn path() string {
-	env := os.getenv('TKPANE_CONFIG')
+	env := os.getenv('TM_CONFIG')
 	if env != '' {
 		return env
 	}
-	return os.join_path(os.home_dir(), '.tkpane', 'config.toml')
+	return os.join_path(os.home_dir(), '.tm', 'config.toml')
 }
 
 // load reads the config file, falling back to defaults on any problem.
@@ -258,8 +258,8 @@ pub fn (cfg Config) validated() Config {
 
 pub fn example() string {
 	return [
-		'# tkpane configuration'
-		'# Copy to ~/.tkpane/config.toml or set TKPANE_CONFIG to another path.'
+		'# tm configuration'
+		'# Copy to ~/.tm/config.toml or set TM_CONFIG to another path.'
 		''
 		'[keys]'
 		'split_vertical = "ctrl+b"'

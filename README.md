@@ -1,4 +1,4 @@
-# tkpane
+# tm
 
 A terminal multiplexer for Windows and Linux, built as a real application on
 top of [termkit](https://github.com/mahdirir/termkit). Every pane owns a
@@ -27,12 +27,12 @@ v run .
 Or build a standalone binary:
 
 ```sh
-v build -o tkpane .
-./tkpane
+v build -o tm .
+./tm
 ```
 
-On Windows, `tkpane.exe` works the same way. Generate a config file with
-`tkpane config init`, then edit `~/.tkpane/config.toml`.
+On Windows, `tm.exe` works the same way. Generate a config file with
+`tm config init`, then edit `~/.tm/config.toml`.
 
 ## Keys
 
@@ -55,16 +55,16 @@ Every binding is configurable; see [docs/CONFIG.md](docs/CONFIG.md).
 ## Commands
 
 ```sh
-tkpane server                       # live control server
-tkpane attach-session               # attach to it
-tkpane list-sessions
-tkpane capture-pane -p 0
-tkpane send-keys 'echo hello'
-tkpane split-window -h
-tkpane kill-pane 1
-tkpane config init|show|check|path
-tkpane tmux ls                      # tmux-style aliases
-tkpane tmux -CC                     # tmux-style control mode
+tm server                       # live control server
+tm attach-session               # attach to it
+tm list-sessions
+tm capture-pane -p 0
+tm send-keys 'echo hello'
+tm split-window -h
+tm kill-pane 1
+tm config init|show|check|path
+tm tmux ls                      # tmux-style aliases
+tm tmux -CC                     # tmux-style control mode
 ```
 
 Without a running server, session commands operate on the saved session file

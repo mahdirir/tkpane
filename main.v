@@ -1,11 +1,11 @@
 module main
 
 import termkit
-import tkpane.app
-import tkpane.cli
-import tkpane.config
-import tkpane.persist
-import tkpane.tmux
+import tm.app
+import tm.cli
+import tm.config
+import tm.persist
+import tm.tmux
 
 fn main() {
 	if tmux.handle() {

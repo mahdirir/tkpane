@@ -2,8 +2,8 @@ module app
 
 import termkit
 import os
-import tkpane.config
-import tkpane.session
+import tm.config
+import tm.session
 
 // close_app_ptys stops every ConPTY child so tests do not leave processes
 // holding the test runner's output pipe open after the test binary exits.
@@ -221,20 +221,20 @@ fn test_status_format_uses_config() {
 }
 
 fn test_reload_action_reads_config() {
-	old := os.getenv('TKPANE_CONFIG')
-	target := os.join_path(os.vtmp_dir(), 'tkpane-reload-test.toml')
+	old := os.getenv('TM_CONFIG')
+	target := os.join_path(os.vtmp_dir(), 'tm-reload-test.toml')
 	os.write_file(target, '[behavior]\nstatus_format = "reloaded:{status}"\nscrollback_lines = 12\n') or {
 		assert false, err.msg()
 		return
 	}
 	defer {
 		if old == '' {
-			os.unsetenv('TKPANE_CONFIG')
+			os.unsetenv('TM_CONFIG')
 		} else {
-			os.setenv('TKPANE_CONFIG', old, true)
+			os.setenv('TM_CONFIG', old, true)
 		}
 	}
-	os.setenv('TKPANE_CONFIG', target, true)
+	os.setenv('TM_CONFIG', target, true)
 	mut model := new_app(40, 10)
 	defer {
 		close_app_ptys(mut model)

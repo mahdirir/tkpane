@@ -2,8 +2,8 @@ module session
 
 import termkit
 import termkit.layout
-import tkpane.screen
-import tkpane.tty
+import tm.screen
+import tm.tty
 
 pub const split_horizontal = 0
 pub const split_vertical = 1

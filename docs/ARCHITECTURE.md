@@ -1,6 +1,6 @@
 # Architecture
 
-tkpane is split into small V packages. `main.v` only wires them together.
+tm is split into small V packages. `main.v` only wires them together.
 
 | Package | Responsibility |
 | --- | --- |
@@ -51,7 +51,7 @@ the PTY to match.
 The daemon listens on `127.0.0.1:<daemon_port>`. Each request is one JSON line
 with `cmd`, optional `pane`, `text`, `cols`, `rows`, `token` and `client_id`.
 Responses carry `ok`, `text`, `panes`, `title`, `clients` and optional notices.
-A random token in `~/.tkpane/token` authenticates requests; it is never
+A random token in `~/.tm/token` authenticates requests; it is never
 printed. Commands include `view`, `capture`, `list`, `send`, `split_v`,
 `split_h`, `close`, `resize`, `clients` and `kill`.
 

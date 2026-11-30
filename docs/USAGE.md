@@ -36,9 +36,9 @@ clicks, drags and wheel events are forwarded to that pane.
 ## Detach and attach
 
 - `Ctrl+X` saves panes, screens, scrollback, layout and titles to
-  `~/.tkpane/session.json`, closes the PTYs and quits.
-- Launching `tkpane` again restores that session with fresh shells.
-- With `tkpane server` running, use `tkpane attach-session` instead: the
+  `~/.tm/session.json`, closes the PTYs and quits.
+- Launching `tm` again restores that session with fresh shells.
+- With `tm server` running, use `tm attach-session` instead: the
   server keeps the PTYs alive, so the same shell processes are still there.
 
 ## CLI commands
@@ -58,12 +58,12 @@ clicks, drags and wheel events are forwarded to that pane.
 
 ## tmux-style interface
 
-`tkpane tmux <command>` accepts common tmux names and aliases: `ls`,
+`tm tmux <command>` accepts common tmux names and aliases: `ls`,
 `new-session`, `attach-session`, `capture-pane`, `send-keys`, `split-window`,
 `kill-pane`, `kill-server`, `rename-window`, `select-pane`, `display-message`
 and `list-panes`. A copy or symlink named `tmux` works too.
 
-`tkpane tmux -CC` starts control mode: it emits `%begin`/`%end` blocks with
+`tm tmux -CC` starts control mode: it emits `%begin`/`%end` blocks with
 `%output`, `%layout-change` and `%pane-info` lines, refreshed every 500 ms.
 On stdin, `send-keys <text>` and `detach` are recognized.
 

@@ -7,7 +7,7 @@ public struct fields.
 
 - `struct Config { keys Keys, theme Theme, behavior Behavior, bindings map[string]string, prefix_bindings map[string]string }`
 - `struct Keys`, `struct Theme`, `struct Behavior`
-- `fn path() string` — config file path (`TKPANE_CONFIG` override)
+- `fn path() string` — config file path (`TM_CONFIG` override)
 - `fn load() Config` — load or fall back to defaults
 - `fn save(cfg Config) !`
 - `fn check(cfg Config) []string` — validation problems
@@ -116,7 +116,7 @@ split UTF-8 sequences.
 
 ```v ignore
 import termkit
-import tkpane.app
+import tm.app
 
 mut model := app.new_app(0, 0)
 model.register_action('stamp', fn (mut target app.App) ?termkit.Cmd {

@@ -35,7 +35,7 @@ pub mut:
 
 // token_path is the shared secret persisted by the daemon and read by clients.
 pub fn token_path() string {
-	return os.join_path(os.home_dir(), '.tkpane', 'token')
+	return os.join_path(os.home_dir(), '.tm', 'token')
 }
 
 // read_token returns the persisted token, if any. It never logs the value.
@@ -79,7 +79,7 @@ pub fn prepare_request(req Request) Request {
 		}
 	}
 	if out.client_id == '' {
-		out.client_id = 'tkpane-${os.getpid()}'
+		out.client_id = 'tm-${os.getpid()}'
 	}
 	return out
 }

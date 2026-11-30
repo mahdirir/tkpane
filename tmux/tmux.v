@@ -2,14 +2,14 @@ module tmux
 
 import os
 import time
-import tkpane.cli
-import tkpane.persist
-import tkpane.proto
-import tkpane.server
-import tkpane.session
+import tm.cli
+import tm.persist
+import tm.proto
+import tm.server
+import tm.session
 
 // This package is a thin compatibility layer. It rewrites tmux-shaped command
-// lines into the tkpane CLI, and offers a small subset of tmux control mode on
+// lines into the tm CLI, and offers a small subset of tmux control mode on
 // top of the existing JSON-line control server.
 
 struct Invocation {
@@ -163,7 +163,7 @@ fn format_pane_line(index int, title string) string {
 }
 
 fn format_message(panes int) string {
-	return 'tkpane: ${panes} panes'
+	return 'tm: ${panes} panes'
 }
 
 fn split_titles(text string) []string {

@@ -4,9 +4,9 @@ import termkit
 import termkit.layout
 import time
 import regex
-import tkpane.config
-import tkpane.persist
-import tkpane.session
+import tm.config
+import tm.persist
+import tm.session
 
 // PollMsg drives non-blocking PTY reads from the frame loop.
 pub struct PollMsg {

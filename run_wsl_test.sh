@@ -1,12 +1,12 @@
 #!/bin/bash
 set -u
-cd /mnt/c/Users/MR/Projects/tkpane
-work=/tmp/tkpane-wsl-test
+cd /mnt/c/Users/MR/Projects/tm
+work=/tmp/tm-wsl-test
 rm -rf "$work"
 mkdir -p "$work"
 export TMPDIR="$work"
 export VJOBS=1
-~/v/v -memory-limit 1G build -o "$work/tkpane" . || exit 1
+~/v/v -memory-limit 1G build -o "$work/tm" . || exit 1
 
 # Feed input only after the app has entered raw mode. Sending it earlier makes
 # the outer PTY echo the keystrokes, which looks like child output but is not.
@@ -26,7 +26,7 @@ mkfifo "$fifo"
 ) > "$fifo" &
 
 # Disable echo on the outer PTY so only child-shell output is captured.
-timeout 15 script -q -c 'stty -echo -ixon; exec /tmp/tkpane-wsl-test/tkpane' \
+timeout 15 script -q -c 'stty -echo -ixon; exec /tmp/tm-wsl-test/tm' \
   /dev/null < "$fifo" > "$work/run.out" 2>&1
 code=$?
 

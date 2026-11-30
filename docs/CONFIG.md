@@ -1,7 +1,7 @@
 # Configuration reference
 
-Config path: `~/.tkpane/config.toml`, overridden by `TKPANE_CONFIG`.
-Invalid files fall back to defaults; `tkpane config check` reports problems
+Config path: `~/.tm/config.toml`, overridden by `TM_CONFIG`.
+Invalid files fall back to defaults; `tm config check` reports problems
 and conflicting bindings.
 
 ## [keys]
@@ -127,4 +127,4 @@ daemon_port = 7331
 [prefix_bindings]
 ```
 
-Generate this automatically with `tkpane config init`.
+Generate this automatically with `tm config init`.

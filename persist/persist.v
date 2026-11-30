@@ -2,10 +2,10 @@ module persist
 
 import os
 import json2
-import tkpane.session
+import tm.session
 
 pub fn session_path() string {
-	return os.join_path(os.home_dir(), '.tkpane', 'session.json')
+	return os.join_path(os.home_dir(), '.tm', 'session.json')
 }
 
 pub fn save(s &session.Session) ! {
@@ -39,7 +39,7 @@ pub fn remove() {
 }
 
 fn queue_path() string {
-	return os.join_path(os.home_dir(), '.tkpane', 'input.queue')
+	return os.join_path(os.home_dir(), '.tm', 'input.queue')
 }
 
 pub fn queue_input(text string) {

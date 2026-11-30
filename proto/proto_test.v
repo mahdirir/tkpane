@@ -54,7 +54,7 @@ fn test_token_roundtrip() {
 	defer {
 		restore_home(old_home, old_profile)
 	}
-	use_temp_home('tkpane-proto-token-test')
+	use_temp_home('tm-proto-token-test')
 	assert !os.exists(token_path())
 
 	token := ensure_token() or {
@@ -84,7 +84,7 @@ fn test_prepare_request_adds_token_and_client_id() {
 	defer {
 		restore_home(old_home, old_profile)
 	}
-	use_temp_home('tkpane-proto-prepare-test')
+	use_temp_home('tm-proto-prepare-test')
 	token := ensure_token() or {
 		assert false, err.msg()
 		return
@@ -92,7 +92,7 @@ fn test_prepare_request_adds_token_and_client_id() {
 
 	prepared := prepare_request(Request{ cmd: 'view' })
 	assert prepared.token == token
-	assert prepared.client_id.starts_with('tkpane-')
+	assert prepared.client_id.starts_with('tm-')
 
 	explicit := prepare_request(Request{ cmd: 'view', token: 'given', client_id: 'peer' })
 	assert explicit.token == 'given'

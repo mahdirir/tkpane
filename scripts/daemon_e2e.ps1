@@ -1,17 +1,17 @@
-# Self-contained Windows E2E check for the tkpane control daemon.
+# Self-contained Windows E2E check for the tm control daemon.
 # Builds the binary, starts a daemon with an isolated HOME, drives it through
 # the tmux-shaped CLI, then shuts it down and checks the acknowledgement.
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
-$work = Join-Path $env:LOCALAPPDATA 'Temp\tkpane-daemon-e2e'
+$work = Join-Path $env:LOCALAPPDATA 'Temp\tm-daemon-e2e'
 if (Test-Path $work) {
     Remove-Item -Recurse -Force $work
 }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $fakeHome = Join-Path $work 'home'
 New-Item -ItemType Directory -Force -Path $fakeHome | Out-Null
-$exe = Join-Path $work 'tkpane.exe'
+$exe = Join-Path $work 'tm.exe'
 
 $v = $env:V_EXE
 if (-not $v) {
@@ -45,11 +45,11 @@ if (-not (Test-Path $exe)) {
     exit 1
 }
 
-function Invoke-Tkpane {
+function Invoke-Tm {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
     $output = & $exe @Arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw "tkpane $($Arguments -join ' ') failed: $output"
+        throw "tm $($Arguments -join ' ') failed: $output"
     }
     return ($output | Out-String).Trim()
 }
@@ -61,8 +61,8 @@ $env:USERPROFILE = $fakeHome
 
 $serverOut = Join-Path $work 'server.out'
 $serverErr = Join-Path $work 'server.err'
-$addrFile = Join-Path $fakeHome '.tkpane\server.json'
-$tokenFile = Join-Path $fakeHome '.tkpane\token'
+$addrFile = Join-Path $fakeHome '.tm\server.json'
+$tokenFile = Join-Path $fakeHome '.tm\token'
 $proc = $null
 $failure = ''
 $stage = 'start'
@@ -94,32 +94,32 @@ try {
     }
 
     $stage = 'list'
-    $list = Invoke-Tkpane @('list-sessions')
+    $list = Invoke-Tm @('list-sessions')
     if ($list -notmatch '1 panes') {
         throw "unexpected list output: $list"
     }
 
     $stage = 'send'
-    $sent = Invoke-Tkpane @('send-keys', 'echo', '40111')
+    $sent = Invoke-Tm @('send-keys', 'echo', '40111')
     if ($sent -ne 'sent') {
         throw "unexpected send output: $sent"
     }
     Start-Sleep -Milliseconds 300
     # ConPTY output routing differs between hosts, so only require that the
     # capture command succeeds against the live daemon.
-    $capture = Invoke-Tkpane @('capture-pane', '-p')
+    $capture = Invoke-Tm @('capture-pane', '-p')
     if ($null -eq $capture) {
         throw 'capture-pane returned no result'
     }
 
     $stage = 'split'
-    $split = Invoke-Tkpane @('split-window', '-v')
+    $split = Invoke-Tm @('split-window', '-v')
     if ($split -notmatch '2 panes') {
         throw "unexpected split output: $split"
     }
 
     $stage = 'shutdown'
-    $stop = Invoke-Tkpane @('new-session')
+    $stop = Invoke-Tm @('new-session')
     if ($stop -ne 'stopped') {
         throw "unexpected shutdown output: $stop"
     }

@@ -5,10 +5,10 @@ import net
 import io
 import time
 import json2
-import tkpane.app
-import tkpane.config
-import tkpane.proto
-import tkpane.session
+import tm.app
+import tm.config
+import tm.proto
+import tm.session
 
 const client_ttl_ms = 3000
 
@@ -19,7 +19,7 @@ pub:
 }
 
 pub fn address_path() string {
-	return os.join_path(os.home_dir(), '.tkpane', 'server.json')
+	return os.join_path(os.home_dir(), '.tm', 'server.json')
 }
 
 pub fn write_address(port int, pid int) ! {

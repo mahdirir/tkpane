@@ -2,7 +2,7 @@
 
 ## Garbled output or missing colors
 
-Check that the terminal supports SGR colors. tkpane emits color codes through
+Check that the terminal supports SGR colors. tm emits color codes through
 termkit; a basic terminal may show escape codes literally. Use Windows
 Terminal, iTerm2, GNOME Terminal or Alacritty.
 
@@ -20,7 +20,7 @@ to a Windows daemon, the server normalizes LF to CR before writing to ConPTY.
 ## No visible cursor
 
 The focused pane draws a blinking inverse-video cell at the shell's cursor.
-Apps can hide it with `?25l`; tkpane honours that. It is also hidden while you
+Apps can hide it with `?25l`; tm honours that. It is also hidden while you
 are scrolled back — press `Home` to return live.
 
 ## Scrolling does nothing
@@ -31,7 +31,7 @@ and turns amber when scrolled; the status bar shows `scroll <pane>:<offset>`.
 
 ## Mouse does not work in vim/htop
 
-The child must enable mouse reporting. tkpane detects `?1000`/`?1002`/`?1003`
+The child must enable mouse reporting. tm detects `?1000`/`?1002`/`?1003`
 and forwards SGR events. Some apps need `set mouse=a` in their config. If your
 terminal does not support SGR mouse, disable `[behavior] mouse` and use the
 keyboard.
@@ -50,17 +50,17 @@ This is expected; the GCC build works. Install MinGW/GCC if you do not have it.
 ## Daemon will not start
 
 - Check `[behavior] daemon_port` is free.
-- Stale state: remove `~/.tkpane/server.json` and restart.
-- Address and token files are written under `~/.tkpane/`; make sure the
+- Stale state: remove `~/.tm/server.json` and restart.
+- Address and token files are written under `~/.tm/`; make sure the
   directory is writable.
 
 ## Config changes do not take effect
 
-`tkpane config check` reports invalid values. Use `tkpane config show` to see
+`tm config check` reports invalid values. Use `tm config show` to see
 effective settings. The `reload` action re-reads bindings, theme, shell,
 scrollback and status format; `poll_ms` requires a restart.
 
 ## Cannot quit the attach client
 
-Press `Ctrl+Q` in the client to detach without killing the server. `tkpane
+Press `Ctrl+Q` in the client to detach without killing the server. `tm
 new-session` stops a live server.

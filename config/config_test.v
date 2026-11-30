@@ -84,32 +84,32 @@ fn test_describe_lists_bindings() {
 }
 
 fn test_path_override() {
-	old := os.getenv('TKPANE_CONFIG')
+	old := os.getenv('TM_CONFIG')
 	defer {
 		if old == '' {
-			os.unsetenv('TKPANE_CONFIG')
+			os.unsetenv('TM_CONFIG')
 		} else {
-			os.setenv('TKPANE_CONFIG', old, true)
+			os.setenv('TM_CONFIG', old, true)
 		}
 	}
-	os.setenv('TKPANE_CONFIG', '/tmp/tkpane-config-test.toml', true)
-	assert path() == '/tmp/tkpane-config-test.toml'
+	os.setenv('TM_CONFIG', '/tmp/tm-config-test.toml', true)
+	assert path() == '/tmp/tm-config-test.toml'
 }
 
 fn test_init_file_writes_example() {
-	old := os.getenv('TKPANE_CONFIG')
-	target := os.join_path(os.vtmp_dir(), 'tkpane-config-example.toml')
+	old := os.getenv('TM_CONFIG')
+	target := os.join_path(os.vtmp_dir(), 'tm-config-example.toml')
 	if os.exists(target) {
 		os.rm(target) or {}
 	}
 	defer {
 		if old == '' {
-			os.unsetenv('TKPANE_CONFIG')
+			os.unsetenv('TM_CONFIG')
 		} else {
-			os.setenv('TKPANE_CONFIG', old, true)
+			os.setenv('TM_CONFIG', old, true)
 		}
 	}
-	os.setenv('TKPANE_CONFIG', target, true)
+	os.setenv('TM_CONFIG', target, true)
 	created := init_file() or { false }
 	assert created
 	assert os.exists(target)
